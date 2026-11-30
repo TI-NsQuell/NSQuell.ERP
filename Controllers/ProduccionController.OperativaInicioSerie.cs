@@ -176,7 +176,7 @@ public sealed partial class ProduccionController
                     bloqueos.Add("La OF pareja todavía no tiene una configuración técnica vigente completa.");
 
                 if (!vm.CalidadParejaLista)
-                    bloqueos.Add("Calidad todavía no ha liberado la OF pareja con resultado y etiqueta verde.");
+                    bloqueos.Add("La liberación conjunta LH/RH todavía no está completa. En Calidad abre cualquiera de las inspecciones vigentes y utiliza Liberar máquina LH/RH; verifica las primeras piezas y el prearranque de ambas.");
 
                 if (vm.ConfiguracionLista && vm.ConfiguracionParejaLista && !vm.ConfiguracionFisicaLhRhSincronizada)
                     bloqueos.Add("Las configuraciones LH/RH no comparten el mismo ciclo físico y contador base.");

@@ -2113,7 +2113,7 @@ VALUES
                     if (!validacionCalidadPareja.Permitido)
                     {
                         await tx.RollbackAsync();
-                        TempData["Error"] = $"{parejaLhRh!.OFParejaTexto} todavía no está liberada para iniciar serie. {validacionCalidadPareja.Mensaje}";
+                        TempData["Error"] = $"{parejaLhRh!.OFParejaTexto}: la liberación conjunta de Calidad sigue pendiente. {validacionCalidadPareja.Mensaje} Abre la revisión LH/RH de Calidad para resolver ambas OF en una sola decisión.";
                         return RedirectToAction(nameof(Detalle), new { id = ejecucionProduccionId });
                     }
                 }

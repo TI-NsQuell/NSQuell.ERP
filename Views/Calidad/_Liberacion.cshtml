@@ -1941,7 +1941,11 @@
                     </div>
 
                     <div class="quality-decision-actions">
-                        @if (datosSuficientesLiberacion)
+                        @if (datosSuficientesLiberacion && Model.ParejaLhRh != null)
+                        {
+                            <div class="quality-decision-status">Usa la liberación conjunta LH/RH de la cabecera una vez guardadas las validaciones de ambas piezas.</div>
+                        }
+                        else if (datosSuficientesLiberacion)
                         {
                             <form asp-controller="Calidad"
                                   asp-action="LiberarProduccionFlujo"

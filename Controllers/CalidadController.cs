@@ -415,68 +415,52 @@ namespace ERP.NSQuell.Controllers
         private async Task CargarParejaLhRhDetalleAsync(CalidadDetalleViewModel model)
         {
             model.ParejaLhRh = null;
-            if (!model.ProgramaProduccionID.HasValue || model.ProgramaProduccionID.Value <= 0) return;
-
-            const string sql = @"
-;WITH Programas AS
-(
-    SELECT pp.ProgramaProduccionID,pp.MaquinaID,pp.MaquinaCodigo,pp.MoldeID,pp.MoldeCodigo,
-           pp.NumeroParte,pp.ReferenciaSAP,pp.DesignacionDescripcionSAP,
-           TRY_CONVERT(int,CASE WHEN CHARINDEX(N'NSQ_LHRH_PAIR:',ISNULL(pp.Observaciones,N''))>0 THEN
-             LEFT(SUBSTRING(pp.Observaciones,CHARINDEX(N'NSQ_LHRH_PAIR:',pp.Observaciones)+LEN(N'NSQ_LHRH_PAIR:'),50),
-             CHARINDEX(N';',SUBSTRING(pp.Observaciones,CHARINDEX(N'NSQ_LHRH_PAIR:',pp.Observaciones)+LEN(N'NSQ_LHRH_PAIR:'),50)+N';')-1)
-           END) AS GrupoLhRh
-    FROM dbo.Planeacion_ProgramaProduccion pp WHERE pp.Activo=1
-), Origen AS
-(
-    SELECT * FROM Programas WHERE ProgramaProduccionID=@ProgramaProduccionID
-)
-SELECT TOP(1) o.GrupoLhRh,
-       o.ProgramaProduccionID ProgramaActualID,o.NumeroParte NumeroParteActual,o.ReferenciaSAP ReferenciaActual,o.DesignacionDescripcionSAP DescripcionActual,
-       p.ProgramaProduccionID ProgramaParejaID,p.NumeroParte NumeroPartePareja,p.ReferenciaSAP ReferenciaPareja,p.DesignacionDescripcionSAP DescripcionPareja,
-       cia.InspeccionID InspeccionActualID,cip.InspeccionID InspeccionParejaID,
-       COALESCE(NULLIF(LTRIM(RTRIM(o.MaquinaCodigo)),N''),N'Maquina') Maquina,
-       COALESCE(NULLIF(LTRIM(RTRIM(o.MoldeCodigo)),N''),N'Sin molde') Molde
-FROM Origen o
-JOIN Programas p ON p.GrupoLhRh=o.GrupoLhRh AND p.ProgramaProduccionID<>o.ProgramaProduccionID
- AND ISNULL(p.MaquinaID,-1)=ISNULL(o.MaquinaID,-1) AND ISNULL(p.MoldeID,-1)=ISNULL(o.MoldeID,-1)
-OUTER APPLY
-(
-    SELECT TOP(1)
-        ci.InspeccionID
-    FROM dbo.Calidad_Inspecciones ci
-    WHERE ci.ProgramaProduccionID=o.ProgramaProduccionID
-    ORDER BY ci.InspeccionID DESC
-) cia
-OUTER APPLY
-(
-    SELECT TOP(1)
-        ci.InspeccionID
-    FROM dbo.Calidad_Inspecciones ci
-    WHERE ci.ProgramaProduccionID=p.ProgramaProduccionID
-    ORDER BY ci.InspeccionID DESC
-) cip
-WHERE o.GrupoLhRh IS NOT NULL
-ORDER BY p.ProgramaProduccionID;";
-
+            if (model.ProgramaProduccionID is not int programaId || programaId <= 0) return;
             await using var cn = new SqlConnection(ConnectionString);
             await cn.OpenAsync();
-            await using var cmd = new SqlCommand(sql,cn);
-            cmd.Parameters.Add("@ProgramaProduccionID",SqlDbType.Int).Value=model.ProgramaProduccionID.Value;
-            await using var rd = await cmd.ExecuteReaderAsync();
-            if(!await rd.ReadAsync() || rd["InspeccionActualID"]==DBNull.Value || rd["InspeccionParejaID"]==DBNull.Value) return;
+            var grupo = await LeerGrupoLhRhCalidadAsync(programaId, cn);
+            if (grupo is not int g || g <= 0) return;
+            var filas = await LeerProgramasLhRhCalidadAsync(g, cn);
+            if (filas.Count != 2 || filas.Any(x => !x.InspeccionID.HasValue)) return;
+            var ids = filas.Select(x => x.InspeccionID!.Value).ToArray();
+            var inspecciones = await _context.CalidadInspecciones.AsNoTracking()
+                .Where(x => ids.Contains(x.InspeccionID)).ToListAsync();
+            if (inspecciones.Count != 2) return;
 
-            var pa=Convert.ToInt32(rd["ProgramaActualID"]); var pp=Convert.ToInt32(rd["ProgramaParejaID"]);
-            var ia=Convert.ToInt32(rd["InspeccionActualID"]); var ip=Convert.ToInt32(rd["InspeccionParejaID"]);
-            string S(string n)=>rd[n]==DBNull.Value?string.Empty:rd[n]?.ToString()?.Trim()??string.Empty;
-            var na=S("NumeroParteActual"); var ra=S("ReferenciaActual"); var da=S("DescripcionActual");
-            var np=S("NumeroPartePareja"); var rp=S("ReferenciaPareja"); var dp=S("DescripcionPareja");
-            var la=DetectarLadoLhRhCalidad(na,ra,da); var lp=DetectarLadoLhRhCalidad(np,rp,dp);
-            bool actualIzq = la=="LH" ? true : la=="RH" ? false : lp=="LH" ? false : lp=="RH" ? true : pa<pp;
-
-            model.ParejaLhRh = actualIzq
-              ? new CalidadParejaLhRhDetalleViewModel{GrupoLhRh=Convert.ToInt32(rd["GrupoLhRh"]),InspeccionIzquierdaID=ia,ProgramaIzquierdaID=pa,LadoIzquierda=la??(lp=="RH"?"LH":"LADO A"),NumeroParteIzquierda=na,ReferenciaIzquierda=ra,InspeccionDerechaID=ip,ProgramaDerechaID=pp,LadoDerecha=lp??(la=="LH"?"RH":"LADO B"),NumeroParteDerecha=np,ReferenciaDerecha=rp,Maquina=S("Maquina"),Molde=S("Molde")}
-              : new CalidadParejaLhRhDetalleViewModel{GrupoLhRh=Convert.ToInt32(rd["GrupoLhRh"]),InspeccionIzquierdaID=ip,ProgramaIzquierdaID=pp,LadoIzquierda=lp??(la=="RH"?"LH":"LADO A"),NumeroParteIzquierda=np,ReferenciaIzquierda=rp,InspeccionDerechaID=ia,ProgramaDerechaID=pa,LadoDerecha=la??(lp=="LH"?"RH":"LADO B"),NumeroParteDerecha=na,ReferenciaDerecha=ra,Maquina=S("Maquina"),Molde=S("Molde")};
+            var a = filas[0];
+            var b = filas[1];
+            var la = DetectarLadoLhRhCalidad(a.NumeroParte,a.Referencia,a.Descripcion);
+            var lb = DetectarLadoLhRhCalidad(b.NumeroParte,b.Referencia,b.Descripcion);
+            if (la == "RH" || (la != "LH" && lb == "LH"))
+            {
+                (a,b) = (b,a);
+                (la,lb) = (lb,la);
+            }
+            var ia = inspecciones.Single(x => x.InspeccionID == a.InspeccionID);
+            var ib = inspecciones.Single(x => x.InspeccionID == b.InspeccionID);
+            var error = BloqueoFisicoLhRhCalidad(filas);
+            var vigente = ids.Contains(model.InspeccionID);
+            var liberadaA = LiberacionVigenteLhRh(ia);
+            var liberadaB = LiberacionVigenteLhRh(ib);
+            model.ParejaLhRh = new CalidadParejaLhRhDetalleViewModel
+            {
+                GrupoLhRh = g, Maquina = a.CodigoMaquina, Molde = a.CodigoMolde,
+                ProgramaIzquierdaID = a.ProgramaID, InspeccionIzquierdaID = ia.InspeccionID,
+                NumeroParteIzquierda = a.NumeroParte, ReferenciaIzquierda = a.Referencia,
+                LadoIzquierda = la ?? (lb == "RH" ? "LH" : "LADO A"),
+                ProgramaDerechaID = b.ProgramaID, InspeccionDerechaID = ib.InspeccionID,
+                NumeroParteDerecha = b.NumeroParte, ReferenciaDerecha = b.Referencia,
+                LadoDerecha = lb ?? (la == "LH" ? "RH" : "LADO B"),
+                EstadoIzquierda = ia.Estado, EstadoDerecha = ib.Estado,
+                LiberadaIzquierda = liberadaA, LiberadaDerecha = liberadaB,
+                InvalidadaIzquierda = ia.ConfiguracionInvalidada, InvalidadaDerecha = ib.ConfiguracionInvalidada,
+                InspeccionVigente = vigente, BloqueoFisico = error,
+                PuedeLiberarConjunta = vigente && error == null && (!liberadaA || !liberadaB),
+                PuedeRevisarHorarioActual = vigente && error == null &&
+                    filas.All(x => x.EstatusEjecucion == ProduccionEstatus.EnPreparacion) &&
+                    inspecciones.Any(x => x.InspeccionID == model.InspeccionID && SoloHorarioInvalidadoLhRh(x) &&
+                        !x.RequiereReliberacion && !CalidadTipoProceso.EsReliberacion(x.Proceso))
+            };
         }
 
         private static string? DetectarLadoLhRhCalidad(params string?[] valores)
@@ -1297,6 +1281,9 @@ WHERE ChecklistArranqueID = {inspeccion.ChecklistArranqueID.Value}
         {
             if (id <= 0) return NotFound();
 
+            var conjunta = await ProcesarLiberacionLhRhAsync(id);
+            if (conjunta != null) return conjunta;
+
             var usuarioId = ObtenerUsuarioIdActual();
             if (!usuarioId.HasValue || usuarioId.Value <= 0) return Unauthorized();
 
@@ -1974,6 +1961,10 @@ FROM Preguntas;";
         public async Task<IActionResult> LiberarProduccion(
             int id)
         {
+            if (id <= 0) return NotFound();
+            var conjunta = await ProcesarLiberacionLhRhAsync(id);
+            if (conjunta != null) return conjunta;
+
             var inspeccion =
                 await _context.CalidadInspecciones
                     .FirstOrDefaultAsync(x =>
@@ -2959,13 +2950,16 @@ WHERE pp.Activo=1 AND pp.ProgramaProduccionID<>@ProgramaID
                 );
             }
 
+            // En una misma corrida LH/RH, extender/acortar únicamente el fin
+            // programado no cambia la configuración física autorizada.
+            // No se aplica a corridas individuales, inactivas o incompatibles.
             if (FechasDiferentes(
                 actual.FechaFinProgramada,
-                inspeccion.FechaFinProgramada))
+                inspeccion.FechaFinProgramada) &&
+                (cambiosCriticos.Count > 0 || actual.EstatusProgramaID == 99 ||
+                 !await EsCambioFinCompatibleLhRhAsync(inspeccion)))
             {
-                cambiosCriticos.Add(
-                    "la fecha u hora de término"
-                );
+                cambiosCriticos.Add("la fecha u hora de término");
             }
 
             if (actual.EstatusProgramaID == 99)

@@ -351,6 +351,16 @@ namespace ERP.NSQuell.Models.ViewModels
 
     public sealed class CalidadParejaLhRhDetalleViewModel
     {
+        public string EstadoIzquierda { get; set; } = "";
+        public string EstadoDerecha { get; set; } = "";
+        public bool LiberadaIzquierda { get; set; }
+        public bool LiberadaDerecha { get; set; }
+        public bool InvalidadaIzquierda { get; set; }
+        public bool InvalidadaDerecha { get; set; }
+        public bool InspeccionVigente { get; set; }
+        public bool PuedeLiberarConjunta { get; set; }
+        public bool PuedeRevisarHorarioActual { get; set; }
+        public string? BloqueoFisico { get; set; }
         public int GrupoLhRh { get; set; }
         public int InspeccionIzquierdaID { get; set; }
         public int ProgramaIzquierdaID { get; set; }
