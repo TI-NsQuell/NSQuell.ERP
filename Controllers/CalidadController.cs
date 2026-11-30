@@ -75,6 +75,9 @@ namespace ERP.NSQuell.Controllers
                     (x.OrdenTrabajo != null && x.OrdenTrabajo.Contains(busqueda)) ||
                     (x.ClienteNombre != null && x.ClienteNombre.Contains(busqueda)) ||
                     (x.NumeroParte != null && x.NumeroParte.Contains(busqueda)) ||
+                    _context.ERPPartes.Any(p => p.ParteID == x.ParteID &&
+                        ((p.Designacion != null && p.Designacion.Contains(busqueda)) ||
+                         p.Descripcion.Contains(busqueda))) ||
                     (x.Material != null && x.Material.Contains(busqueda)) ||
                     (x.Proceso != null && x.Proceso.Contains(busqueda)) ||
                     (x.Maquina != null && x.Maquina.Contains(busqueda)) ||
@@ -192,6 +195,9 @@ namespace ERP.NSQuell.Controllers
                     OrdenTrabajo = x.OrdenTrabajo,
                     ClienteNombre = x.ClienteNombre,
                     NumeroParte = x.NumeroParte,
+                    DescripcionParte = _context.ERPPartes.Where(p => p.ParteID == x.ParteID)
+                        .Select(p => p.Designacion != null && p.Designacion.Trim() != ""
+                            ? p.Designacion : p.Descripcion).FirstOrDefault(),
                     Material = x.Material,
                     Proceso = x.Proceso,
                     Maquina = x.Maquina,
@@ -446,10 +452,10 @@ namespace ERP.NSQuell.Controllers
             {
                 GrupoLhRh = g, Maquina = a.CodigoMaquina, Molde = a.CodigoMolde,
                 ProgramaIzquierdaID = a.ProgramaID, InspeccionIzquierdaID = ia.InspeccionID,
-                NumeroParteIzquierda = a.NumeroParte, ReferenciaIzquierda = a.Referencia,
+                NumeroParteIzquierda = a.NumeroParte, DescripcionIzquierda = a.Descripcion, ReferenciaIzquierda = a.Referencia,
                 LadoIzquierda = la ?? (lb == "RH" ? "LH" : "LADO A"),
                 ProgramaDerechaID = b.ProgramaID, InspeccionDerechaID = ib.InspeccionID,
-                NumeroParteDerecha = b.NumeroParte, ReferenciaDerecha = b.Referencia,
+                NumeroParteDerecha = b.NumeroParte, DescripcionDerecha = b.Descripcion, ReferenciaDerecha = b.Referencia,
                 LadoDerecha = lb ?? (la == "LH" ? "RH" : "LADO B"),
                 EstadoIzquierda = ia.Estado, EstadoDerecha = ib.Estado,
                 LiberadaIzquierda = liberadaA, LiberadaDerecha = liberadaB,

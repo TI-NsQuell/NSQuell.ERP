@@ -40,6 +40,7 @@ namespace ERP.NSQuell.Models.ViewModels
 
     public class CalidadListadoItemViewModel
     {
+        public string? DescripcionParte { get; set; }
         public int InspeccionID { get; set; }
 
         public int? ProgramaProduccionID { get; set; }
@@ -120,6 +121,7 @@ namespace ERP.NSQuell.Models.ViewModels
 
     public class CalidadDetalleViewModel
     {
+        public string? DescripcionParte { get; set; }
         public int InspeccionID { get; set; }
 
         public int? ProgramaProduccionID { get; set; }
@@ -366,11 +368,13 @@ namespace ERP.NSQuell.Models.ViewModels
         public int ProgramaIzquierdaID { get; set; }
         public string LadoIzquierda { get; set; } = "LADO A";
         public string NumeroParteIzquierda { get; set; } = string.Empty;
+        public string DescripcionIzquierda { get; set; } = string.Empty;
         public string ReferenciaIzquierda { get; set; } = string.Empty;
         public int InspeccionDerechaID { get; set; }
         public int ProgramaDerechaID { get; set; }
         public string LadoDerecha { get; set; } = "LADO B";
         public string NumeroParteDerecha { get; set; } = string.Empty;
+        public string DescripcionDerecha { get; set; } = string.Empty;
         public string ReferenciaDerecha { get; set; } = string.Empty;
         public string Maquina { get; set; } = string.Empty;
         public string Molde { get; set; } = string.Empty;

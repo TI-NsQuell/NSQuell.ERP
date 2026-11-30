@@ -3,8 +3,8 @@
 @{
     var p = Model.ParejaLhRh!;
     var lados = new[] {
-        new { Lado = p.LadoIzquierda, Parte = p.NumeroParteIzquierda, Ref = p.ReferenciaIzquierda, Programa = p.ProgramaIzquierdaID, Id = p.InspeccionIzquierdaID, Estado = p.EstadoIzquierda, Liberada = p.LiberadaIzquierda, Invalidada = p.InvalidadaIzquierda },
-        new { Lado = p.LadoDerecha, Parte = p.NumeroParteDerecha, Ref = p.ReferenciaDerecha, Programa = p.ProgramaDerechaID, Id = p.InspeccionDerechaID, Estado = p.EstadoDerecha, Liberada = p.LiberadaDerecha, Invalidada = p.InvalidadaDerecha }
+        new { Lado = p.LadoIzquierda, Parte = p.NumeroParteIzquierda, Descripcion = p.DescripcionIzquierda, Ref = p.ReferenciaIzquierda, Programa = p.ProgramaIzquierdaID, Id = p.InspeccionIzquierdaID, Estado = p.EstadoIzquierda, Liberada = p.LiberadaIzquierda, Invalidada = p.InvalidadaIzquierda },
+        new { Lado = p.LadoDerecha, Parte = p.NumeroParteDerecha, Descripcion = p.DescripcionDerecha, Ref = p.ReferenciaDerecha, Programa = p.ProgramaDerechaID, Id = p.InspeccionDerechaID, Estado = p.EstadoDerecha, Liberada = p.LiberadaDerecha, Invalidada = p.InvalidadaDerecha }
     };
     var ambas = p.LiberadaIzquierda && p.LiberadaDerecha && p.BloqueoFisico == null;
     var una = p.LiberadaIzquierda != p.LiberadaDerecha;
@@ -68,6 +68,10 @@
                     <span class="nsq-lhrh-status @(lado.Invalidada ? "bad" : lado.Liberada ? "ok" : "wait")">@EstadoLado(lado.Estado,lado.Invalidada,lado.Liberada)</span>
                 </div>
                 <div class="nsq-lhrh-part">@lado.Parte</div>
+                @if (!string.IsNullOrWhiteSpace(lado.Descripcion))
+                {
+                    <div class="nsq-lhrh-hint" style="font-weight:650;overflow-wrap:anywhere;">@lado.Descripcion</div>
+                }
                 @if (!string.IsNullOrWhiteSpace(lado.Ref) && lado.Ref != lado.Parte)
                 {
                     <div class="nsq-lhrh-hint">@lado.Ref</div>

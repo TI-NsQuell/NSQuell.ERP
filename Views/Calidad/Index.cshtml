@@ -1450,6 +1450,10 @@
                                             <span class="quality-primary-text">
                                                 @Mostrar(item.NumeroParte)
                                             </span>
+                                            @if (!string.IsNullOrWhiteSpace(item.DescripcionParte))
+                                            {
+                                                <span class="quality-secondary-text" title="@item.DescripcionParte" style="white-space:normal;font-weight:650;overflow-wrap:anywhere;">@item.DescripcionParte</span>
+                                            }
 
                                             <span class="quality-secondary-text">
                                                 @Mostrar(item.ClienteNombre)

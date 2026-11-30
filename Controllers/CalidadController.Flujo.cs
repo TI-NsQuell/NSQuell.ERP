@@ -33,6 +33,10 @@ namespace ERP.NSQuell.Controllers
                 OrdenTrabajo = inspeccion.OrdenTrabajo,
                 ClienteNombre = inspeccion.ClienteNombre,
                 NumeroParte = inspeccion.NumeroParte,
+                DescripcionParte = await _context.ERPPartes.AsNoTracking()
+                    .Where(p => p.ParteID == inspeccion.ParteID)
+                    .Select(p => p.Designacion != null && p.Designacion.Trim() != ""
+                        ? p.Designacion : p.Descripcion).FirstOrDefaultAsync(),
                 Material = inspeccion.Material,
                 Proceso = inspeccion.Proceso,
                 Maquina = inspeccion.Maquina,
@@ -106,6 +110,12 @@ namespace ERP.NSQuell.Controllers
                     FechaMovimiento = x.FechaMovimiento
                 }).ToList()
             };
+            if (string.IsNullOrWhiteSpace(model.DescripcionParte) && inspeccion.ProgramaProduccionID is int programaId)
+            {
+                var corrida = await ObtenerCorridaOrigenAsync(programaId);
+                if (corrida?.ParteID == inspeccion.ParteID)
+                    model.DescripcionParte = corrida?.DescripcionParte;
+            }
             model.IntentosPrimerasPiezas = await _context.CalidadPrimerasPiezasIntentos.AsNoTracking().Where(x => x.InspeccionID == id && x.Activo).OrderByDescending(x => x.NumeroIntento).Select(x => new CalidadPrimeraPiezaIntentoItemViewModel
             {
                 IntentoID = x.IntentoID,

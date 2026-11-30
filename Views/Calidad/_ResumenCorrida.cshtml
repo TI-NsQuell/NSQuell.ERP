@@ -733,6 +733,10 @@
         <div class="quality-summary-field">
             <span class="quality-summary-label">Número de parte</span>
             <span class="quality-summary-value">@Mostrar(Model.NumeroParte)</span>
+            @if (!string.IsNullOrWhiteSpace(Model.DescripcionParte))
+            {
+                <span class="quality-summary-value" style="font-size:.85rem;white-space:normal;overflow-wrap:anywhere;font-weight:600;">@Model.DescripcionParte</span>
+            }
         </div>
         <div class="quality-summary-field">
             <span class="quality-summary-label">Máquina</span>

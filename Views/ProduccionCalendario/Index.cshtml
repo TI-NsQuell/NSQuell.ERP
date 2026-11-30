@@ -375,6 +375,24 @@
             user-select: none;
         }
 
+        /* Una linea de designacion adicional sin solapar carriles. */
+        .production-calendar-readonly .track .block,
+        .production-calendar-readonly.compact-mode .track .block,
+        .production-calendar-readonly .track .start-delay-shadow {
+            height: 58px !important;
+        }
+
+        .production-calendar-readonly .track .block .nsq-calendar-designation {
+            display: block;
+            font-size: .65rem;
+            line-height: 1.16;
+            font-weight: 750;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
         .operativa-summary {
             display: grid;
             grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1774,7 +1792,7 @@
 
                 @foreach (var maquina in Model.Maquinas)
                 {
-                    var rowHeight = Math.Max(56, 8 + maquina.Carriles * 48);
+                    var rowHeight = Math.Max(76, 12 + maquina.Carriles * 68);
 
                     var searchText = string.Join(
                     " ",
@@ -1841,7 +1859,7 @@
                                 (visibleFin - visibleInicio).TotalMinutes
                                 / totalMinutos * 100);
 
-                                var top = 8 + bloque.Carril * 48;
+                                var top = 8 + bloque.Carril * 68;
 
                                 var mostrarSombraAtraso = bloque.TieneAtrasoInicioReal;
                                 var sombraLeft = 0d;
@@ -1916,7 +1934,7 @@
                                         data-minutos-atraso-real="@bloque.MinutosAtrasoInicioReal"
                                         data-puede-interrupcion="@((bloque.PuedeMoverCalendario || bloque.EstaProduciendo) ? "true" : "false")"
                                         data-interrupcion-modo="@(bloque.EstaProduciendo ? "activa" : "urgente")"
-                                        title="@bloque.OFTexto · @bloque.ParteTexto · @estadoOperativoTexto · @bloque.InicioVisual.ToString("dd/MM HH:mm") - @bloque.FinVisual.ToString("dd/MM HH:mm") · Operador @origenOperador: @textoOperador · Turno: @textoTurno · Calidad: @textoCalidad">
+                                        title="@bloque.OFTexto · @bloque.ParteTexto · @bloque.Descripcion · @estadoOperativoTexto · @bloque.InicioVisual.ToString("dd/MM HH:mm") - @bloque.FinVisual.ToString("dd/MM HH:mm") · Operador @origenOperador: @textoOperador · Turno: @textoTurno · Calidad: @textoCalidad">
 
                                     @if (mostrarAlertaNoInicio)
                                     {
@@ -1945,6 +1963,10 @@
                                     <strong>
                                         @bloque.OFTexto · @bloque.ParteTexto
                                     </strong>
+                                    @if (!string.IsNullOrWhiteSpace(bloque.Descripcion))
+                                    {
+                                        <span class="nsq-calendar-designation" title="@bloque.Descripcion">@bloque.Descripcion</span>
+                                    }
 
                                     <span>
                                         @(bloque.ClienteNombre ?? "Sin cliente") ·

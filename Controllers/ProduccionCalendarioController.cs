@@ -193,7 +193,8 @@ SELECT
     pp.ParteID,
     pp.NumeroParte,
     pp.ReferenciaSAP,
-    pp.DesignacionDescripcionSAP AS DescripcionParte,
+    COALESCE(NULLIF(LTRIM(RTRIM(cat.Designacion)),N''),NULLIF(LTRIM(RTRIM(cat.Descripcion)),N''),
+             NULLIF(LTRIM(RTRIM(pp.DesignacionDescripcionSAP)),N''),N'') AS DescripcionParte,
     pp.MoldeID,
     pp.MoldeCodigo,
     pp.ReleaseDetalleID,
@@ -240,6 +241,7 @@ SELECT
     ISNULL(ci.ConfiguracionInvalidada,0) AS ConfiguracionCalidadInvalidada,
     ISNULL(ci.RequiereReliberacion,0) AS RequiereReliberacion
 FROM dbo.Planeacion_ProgramaProduccion pp
+LEFT JOIN dbo.ERP_Partes cat ON cat.ParteID=pp.ParteID
 LEFT JOIN dbo.SolicitudesProduccion s
     ON s.SolicitudProduccionID=pp.SolicitudProduccionID
    AND s.Activo=1

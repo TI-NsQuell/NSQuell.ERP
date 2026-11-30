@@ -74,7 +74,9 @@ WHERE ProgramaProduccionID=@ID;";
 SELECT pp.ProgramaProduccionID,pp.SolicitudProduccionID,pp.SolicitudProduccionDetalleID,
        pp.ParteID,COALESCE(pp.MaterialID,dt.MaterialID) MaterialID,
        pp.MaquinaID,pp.MoldeID,pp.MaquinaCodigo,pp.MoldeCodigo,
-       pp.NumeroParte,pp.ReferenciaSAP,pp.DesignacionDescripcionSAP,
+       pp.NumeroParte,pp.ReferenciaSAP,
+       COALESCE(NULLIF(LTRIM(RTRIM(cat.Designacion)),N''),NULLIF(LTRIM(RTRIM(cat.Descripcion)),N''),
+                NULLIF(LTRIM(RTRIM(pp.DesignacionDescripcionSAP)),N''),N'') AS DesignacionDescripcionSAP,
        pp.FechaInicioProgramada,pp.FechaFinProgramada,ISNULL(pp.EstatusID,1) EstatusPrograma,
        e.EjecucionProduccionID,e.EstatusID EstatusEjecucion,e.MaquinaID MaquinaEjecucion,
        e.MoldeID MoldeEjecucion,ci.InspeccionID,
@@ -91,6 +93,7 @@ SELECT pp.ProgramaProduccionID,pp.SolicitudProduccionID,pp.SolicitudProduccionDe
              AND cfg.TiempoCicloSegundos>0 AND cfg.ContadorInicioVigencia IS NOT NULL
        ) THEN 1 ELSE 0 END) ConfiguracionTecnica
 FROM dbo.Planeacion_ProgramaProduccion pp
+LEFT JOIN dbo.ERP_Partes cat ON cat.ParteID=pp.ParteID
 OUTER APPLY (
     SELECT TOP(1) t.MaterialID FROM dbo.ERP_ParteDatosTecnicos t
     WHERE t.ParteID=pp.ParteID AND t.Activo=1 ORDER BY t.ParteDatoTecnicoID DESC
