@@ -304,7 +304,62 @@
         flex-wrap: wrap;
     }
 
-    .nsq-desktop-notif-actions [hidden] { display: none !important; }
+    .nsq-desktop-notif-actions [hidden], .nsq-notif-onboarding[hidden] { display: none !important; }
+
+    .nsq-desktop-enable, .nsq-notif-primary {
+        border: 1px solid #135a9b;
+        border-radius: 9px;
+        background: #135a9b;
+        color: #fff;
+        padding: .45rem .8rem;
+        font: inherit;
+        font-size: .78rem;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    .nsq-desktop-enable:disabled, .nsq-notif-primary:disabled {
+        opacity: .6;
+        cursor: default;
+    }
+    .nsq-notif-onboarding {
+        position: fixed;
+        inset-inline-end: max(1rem, env(safe-area-inset-right));
+        bottom: max(1rem, env(safe-area-inset-bottom));
+        z-index: 3400;
+        width: min(370px, calc(100vw - 2rem));
+        box-sizing: border-box;
+        padding: 1.1rem;
+        border: 1px solid var(--line, #dce5ee);
+        border-radius: 18px;
+        background: var(--panel-strong, #fff);
+        color: var(--ink, #14263f);
+        box-shadow: 0 12px 40px rgba(18,38,63,.20);
+    }
+    html[data-nsq-theme="dark"] .nsq-notif-onboarding {
+        background: var(--panel-strong, #162235);
+        color: var(--ink, #edf2f8);
+        border-color: var(--line, #415267);
+    }
+    .nsq-notif-onboarding-head {
+        display: flex;
+        align-items: center;
+        gap: .7rem;
+        font-size: .98rem;
+        font-weight: 800;
+    }
+    .nsq-notif-onboarding-head img { width: 42px; height: 42px; object-fit: contain; }
+    .nsq-notif-onboarding p { margin: .7rem 0; font-size: .84rem; line-height: 1.5; }
+    .nsq-notif-onboarding-actions { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
+    .nsq-notif-later {
+        padding: .45rem .75rem;
+        background: transparent;
+        color: inherit;
+        border: 1px solid var(--line, #a7b5c4);
+        border-radius: 9px;
+        font: inherit;
+        font-size: .78rem;
+        cursor: pointer;
+    }
 
     .notif-list {
         list-style: none;
@@ -888,6 +943,7 @@
                         <section id="nsqDesktopNotifications"
                                  data-usuario="@escritorioUsuario"
                                  data-empresa="@escritorioEmpresa"
+                                 data-ingreso="@(Context.Session.GetString("NSQ_AvisosIngreso") ?? "sesion-actual")"
                                  data-api="@Url.Content("~/Notificaciones/Escritorio")"
                                  data-worker="@Url.Content("~/nsq-notificaciones-sw.js")"
                                  data-scope="@Url.Content("~/Notificaciones/")"
@@ -899,8 +955,7 @@
                             </div>
                             <div id="nsqDesktopStatus" class="nsq-desktop-notif-status" role="status" aria-live="polite">Comprobando compatibilidad…</div>
                             <div class="nsq-desktop-notif-actions">
-                                <button type="button" id="nsqDesktopEnable" class="btn btn-sm btn-outline-primary" disabled>Activar avisos</button>
-                                <button type="button" id="nsqDesktopTest" class="btn btn-sm btn-outline-secondary" hidden>Probar aviso</button>
+                                <button type="button" id="nsqDesktopEnable" class="nsq-desktop-enable" disabled>Activar notificaciones</button>
                             </div>
                         </section>
                     }
@@ -941,6 +996,24 @@
         </div>
     </div>
 </nav>
+
+@if (!esKioscoCerrado && User.Identity?.IsAuthenticated == true && escritorioUsuario > 0)
+{
+    <aside id="nsqNotifOnboarding" class="nsq-notif-onboarding"
+           aria-labelledby="nsqNotifOnboardingTitle" hidden>
+        <div class="nsq-notif-onboarding-head">
+            <img src="~/Imagenes/logo-quell.png" asp-append-version="true" alt="" />
+            <span id="nsqNotifOnboardingTitle">Activa tus notificaciones</span>
+        </div>
+        <p id="nsqNotifOnboardingMessage" role="status" aria-live="polite">
+            Recibe los avisos y pendientes que requieren tu atención, mientras el ERP esté abierto.
+        </p>
+        <div class="nsq-notif-onboarding-actions">
+            <button id="nsqNotifOnboardingEnable" type="button" class="nsq-notif-primary">Activar notificaciones</button>
+            <button id="nsqNotifOnboardingLater" type="button" class="nsq-notif-later">Ahora no</button>
+        </div>
+    </aside>
+}
 
 @Html.AntiForgeryToken()
 

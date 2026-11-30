@@ -8,13 +8,21 @@
     panel.dataset.initialized = '1';
     const status = document.getElementById('nsqDesktopStatus');
     const enable = document.getElementById('nsqDesktopEnable');
-    const test = document.getElementById('nsqDesktopTest');
-    if (!status || !enable || !test) return;
+    const onboarding = document.getElementById('nsqNotifOnboarding');
+    const onboardingMessage = document.getElementById('nsqNotifOnboardingMessage');
+    const onboardingEnable = document.getElementById('nsqNotifOnboardingEnable');
+    const onboardingLater = document.getElementById('nsqNotifOnboardingLater');
+    if (!status || !enable || !onboarding || !onboardingMessage ||
+        !onboardingEnable || !onboardingLater) return;
 
     const uid = Number(panel.dataset.usuario);
     const empresa = Number(panel.dataset.empresa);
     const key = 'nsq.desktop.v1.' + uid + '.' + empresa;
     const lockName = 'nsq-desktop-notificaciones-' + uid + '-' + empresa;
+    const promptKey = key + '.solicitudIngreso';
+    const ingreso = panel.dataset.ingreso || 'sesion-actual';
+    const recovery = 'Abre los permisos del sitio desde el icono situado a la izquierda de la dirección del navegador, permite Notificaciones y vuelve al ERP. En el celular, revisa también los permisos de la aplicación o del navegador en Ajustes.';
+    let lastMessage = '';
     let busy = false;
     let sessionValid = true;
     let workerPromise;
@@ -48,26 +56,52 @@
         localStorage.setItem(key, JSON.stringify(state));
     }
 
+    function isActive() {
+        return supported && sessionValid && Notification.permission === 'granted' && read().enabled;
+    }
+
     function render(message) {
+        if (message !== undefined) lastMessage = message;
         if (!supported) {
-            status.textContent = 'No disponible en este contexto. Usa Edge o Chrome, HTTPS o localhost y permite el almacenamiento del sitio.';
-            enable.disabled = true;
-            test.hidden = true;
+            status.textContent = 'Avisos del sistema no disponibles en este navegador o contexto. La campana sigue funcionando.';
+            enable.hidden = true;
+            onboarding.hidden = true;
             return;
         }
-        const active = sessionValid && Notification.permission === 'granted' && read().enabled;
-        enable.disabled = busy || !sessionValid || Notification.permission === 'denied';
-        enable.textContent = active ? 'Desactivar avisos' : 'Activar avisos';
-        enable.setAttribute('aria-pressed', String(active));
-        test.hidden = !active;
-        test.disabled = busy || !sessionValid;
-        status.textContent = message || (!sessionValid
-            ? 'La sesión cambió o terminó. Vuelve a entrar al ERP.'
-            : Notification.permission === 'denied'
-                ? 'Permiso bloqueado. Permite las notificaciones desde la configuración del sitio en el navegador.'
+        const active = isActive();
+        const blocked = Notification.permission === 'denied';
+        // Una vez activo no hay botones de prueba ni de desactivación.
+        enable.hidden = active || !sessionValid;
+        enable.disabled = busy || !sessionValid;
+        enable.textContent = blocked ? 'Recuperar permiso' : 'Activar notificaciones';
+        onboardingEnable.textContent = enable.textContent;
+        onboardingEnable.disabled = busy || !sessionValid;
+        onboardingLater.disabled = busy;
+        if (active || !sessionValid) onboarding.hidden = true;
+
+        const texto = !sessionValid
+            ? 'La sesión terminó. Vuelve a iniciar sesión.'
+            : blocked
+                ? 'Permiso bloqueado por el navegador. ' + recovery
                 : active
-                    ? 'Activos mientras tengas una sesión ERP abierta. Los avisos nuevos aparecen en el centro de notificaciones.'
-                    : 'Activa los avisos para recibir notificaciones del ERP fuera de la pestaña.');
+                    ? 'Notificaciones activas en este dispositivo mientras el ERP esté abierto.'
+                    : 'Activa las notificaciones para recibir tus nuevos avisos y pendientes.';
+        status.textContent = lastMessage || texto;
+        onboardingMessage.textContent = lastMessage || texto;
+    }
+
+    function recordarSolicitud() {
+        try { localStorage.setItem(promptKey, ingreso); } catch { }
+    }
+
+    function solicitarAlIngreso() {
+        if (!supported || !sessionValid || isActive()) return;
+        try {
+            if (localStorage.getItem(promptKey) === ingreso) return;
+            recordarSolicitud();
+        } catch { }
+        onboarding.hidden = false;
+        render('');
     }
 
     async function feed(cursor) {
@@ -121,19 +155,17 @@
         return workerPromise;
     }
 
-    async function show(count, isTest) {
+    async function show(count) {
         if (!sessionValid || Notification.permission !== 'granted')
             throw new Error('Avisos no autorizados');
         const reg = await worker();
-        const body = isTest
-            ? 'Notificaciones de NS Quell ERP activas en este dispositivo.'
-            : count === 1
-                ? 'Tienes una nueva notificación en el ERP.'
-                : 'Tienes ' + count + ' nuevas notificaciones en el ERP.';
+        const body = count === 1
+            ? 'Tienes una nueva notificación en el ERP.'
+            : 'Tienes ' + count + ' nuevas notificaciones en el ERP.';
         await reg.showNotification('NS Quell ERP', {
             body: body,
             icon: new URL(panel.dataset.icon, location.href).href,
-            tag: isTest ? 'nsq-erp-prueba' : 'nsq-erp-nuevas',
+            tag: 'nsq-erp-nuevas',
             renotify: true,
             lang: 'es-MX',
             data: { type: 'nsq-erp' }
@@ -155,87 +187,96 @@
                 const data = await feed(state.cursor);
                 // Releer la preferencia antes de mostrar el aviso.
                 if (!sessionValid || !read().enabled || Notification.permission !== 'granted') return;
-                if (data.nuevas > 0) await show(data.nuevas, false);
-                // No retroceder por caducidad de registros. En TEST una restauración
-                // requiere desactivar y activar para establecer un cursor nuevo.
+                if (data.nuevas > 0) await show(data.nuevas);
+                // No retroceder por caducidad de registros. Una restauración de
+                // TEST con IDs inferiores requiere restablecer el cursor local por TI.
                 state.cursor = Math.max(state.cursor, data.cursor);
                 write(state);
             });
-            render();
+            lastMessage = '';
         } catch {
-            render(sessionValid ? 'No se pudo comprobar o mostrar el aviso. Se reintentará con la siguiente consulta de la campana.' : undefined);
+            lastMessage = sessionValid ? 'No se pudo comprobar o mostrar el aviso. Se reintentará con la siguiente consulta de la campana.' : '';
         } finally {
             busy = false;
-            enable.disabled = !supported || !sessionValid || Notification.permission === 'denied';
-            test.disabled = !sessionValid;
+            render();
         }
     }
 
-    enable.addEventListener('click', async function () {
-        if (!supported || busy || !sessionValid) return;
-        if (read().enabled && Notification.permission === 'granted') {
-            busy = true;
-            try {
-                await navigator.locks.request(lockName, async () => {
-                    write({ enabled: false, cursor: 0, lastCheck: 0 });
-                    try {
-                        const reg = await navigator.serviceWorker.getRegistration(panel.dataset.scope);
-                        if (reg) for (const item of await reg.getNotifications()) item.close();
-                    } catch { }
-                });
-                render('Avisos desactivados en este navegador para tu cuenta.');
-            } catch { render('No se pudo guardar el cambio.'); }
-            finally { busy = false; enable.disabled = false; }
+    async function activar() {
+        if (!supported || busy || !sessionValid || isActive()) return;
+        recordarSolicitud();
+        if (Notification.permission === 'denied') {
+            // La API no permite volver a solicitar un permiso bloqueado.
+            // No intentar evadirlo: mostrar las instrucciones de recuperación.
+            onboarding.hidden = false;
+            render(recovery);
             return;
         }
+
         busy = true;
         render('Solicitando permiso…');
-        try {
-            // Debe ejecutarse en el gesto del usuario, no desde un sondeo.
-            const permission = Notification.permission === 'granted'
-                ? 'granted' : await Notification.requestPermission();
-            if (permission !== 'granted') return;
-            await navigator.locks.request(lockName, async () => {
-                const data = await feed(null);
-                await worker();
-                write({ enabled: true, cursor: data.cursor, lastCheck: Date.now() });
-            });
-        } catch {
-            busy = false;
-            render('No se pudo activar. Comprueba el permiso, la sesión y la configuración del navegador.');
-            return;
-        } finally {
-            busy = false;
-            render();
-        }
-    });
-
-    test.addEventListener('click', async function () {
-        if (!supported || busy || !read().enabled ||
-            !sessionValid || Notification.permission !== 'granted') return;
-        busy = true;
         let message = '';
         try {
+            // El diálogo nativo solo se solicita tras un gesto explícito.
+            const permission = Notification.permission === 'granted'
+                ? 'granted' : await Notification.requestPermission();
+            if (permission !== 'granted') {
+                onboarding.hidden = true;
+                return;
+            }
             await navigator.locks.request(lockName, async () => {
-                await feed(null);
-                if (read().enabled) await show(0, true);
+                if (!sessionValid || Notification.permission !== 'granted') return;
+                if (!read().enabled) {
+                    const data = await feed(null);
+                    await worker();
+                    // Mantener el cursor si otra pestaña ya completó el alta.
+                    if (!read().enabled)
+                        write({ enabled: true, cursor: data.cursor, lastCheck: Date.now() });
+                } else {
+                    await worker();
+                }
             });
-            message = 'Aviso de prueba solicitado. Revisa el centro de notificaciones de Windows.';
+            if (isActive()) onboarding.hidden = true;
         } catch {
-            message = 'No se pudo mostrar el aviso de prueba. Revisa el permiso del navegador y la sesión.';
+            message = sessionValid ? 'No se pudo activar. Comprueba el permiso y la conexión al ERP; puedes intentarlo otra vez desde la campana.' : '';
         } finally {
             busy = false;
             render(message);
         }
+    }
+
+    enable.addEventListener('click', activar);
+    onboardingEnable.addEventListener('click', activar);
+    onboardingLater.addEventListener('click', () => {
+        recordarSolicitud();
+        onboarding.hidden = true;
     });
 
     window.addEventListener('storage', event => {
-        if (event.key === key) render();
+        if (event.key === key) render('');
+        if (event.key === promptKey && event.newValue === ingreso)
+            onboarding.hidden = true;
     });
-    document.addEventListener('nsq:notificaciones:poll', poll);
+    document.addEventListener('nsq:notificaciones:poll', () => {
+        if (!busy) render('');
+        poll();
+    });
+    function comprobarPermiso() {
+        if (busy) return;
+        render('');
+        poll();
+    }
+    window.addEventListener('focus', comprobarPermiso);
     document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') poll();
+        if (document.visibilityState === 'visible') comprobarPermiso();
     });
+    // Al regresar de Ajustes, reflejar tanto una concesión como una revocación.
+    // No generar prompts nativos ni activar una cuenta nueva sin su gesto.
+    if (supported && navigator.permissions?.query) {
+        navigator.permissions.query({ name: 'notifications' })
+            .then(permission => permission.addEventListener('change', comprobarPermiso))
+            .catch(() => {});
+    }
     // Un clic en el aviso abre la campana sin marcar masivamente como leído.
     const current = new URL(location.href);
     if (current.searchParams.get('notificaciones') === '1') {
@@ -245,5 +286,6 @@
             window.Notificaciones.abrir(false);
     }
     render();
+    solicitarAlIngreso();
     poll();
 })();

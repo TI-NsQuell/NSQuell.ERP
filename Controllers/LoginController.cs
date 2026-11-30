@@ -267,6 +267,10 @@ SELECT @@ROWCOUNT;";
         var principal = new ClaimsPrincipal(identity);
         await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
 
+        // Marcador de interfaz, no es un token de autenticación.
+        // Una solicitud de permiso por ingreso, sin interrumpir cada pantalla.
+        HttpContext.Session.SetString("NSQ_AvisosIngreso", Guid.NewGuid().ToString("N"));
+
         TempData["Bienvenida"] = $"Bienvenido, {nombreMostrar ?? usuario.Username}";
 
         if (esChofer)
