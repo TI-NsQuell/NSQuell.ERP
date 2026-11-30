@@ -23,3 +23,7 @@ Probar permiso concedido/rechazado, dos dispositivos, varias pestañas, nueva cu
 Desactivar Push:Enabled en appsettings.json de IIS TEST y reciclar solo ese pool para detener envíos. 97_Rollback_WebPush_TEST.sql es opcional y elimina únicamente las dos tablas del piloto (se pierden dispositivos/entregas; reenrolar posteriormente). No elimina avisos ERP originales ni cambia contraseñas. Revisar la copia de configuración antes de restaurar. No ejecutar en PROD.
 
 Referencias: https://www.nuget.org/packages/Lib.Net.Http.WebPush/3.3.1 ; https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/ .
+
+
+## Compatibilidad de appsettings.json con Windows PowerShell 5.1
+El configurador admite comentarios // y /* */ y comas finales (JSONC), como el proveedor de configuracion de ASP.NET Core. Analiza una copia en memoria, mantiene las cadenas literales (incluidas URL) y agrega o reemplaza unicamente la propiedad Push en el texto original. Conserva otras secciones y comentarios, verifica la conexion y el resultado antes de escribir, y mantiene una copia con ACL restringida. Si el archivo contiene otros errores de sintaxis, se detiene sin modificarlo y no muestra su contenido en el error. No compartir appsettings ni respaldos porque contienen secretos. Prueba de ejecucion Windows pendiente.
