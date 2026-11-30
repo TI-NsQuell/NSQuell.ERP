@@ -46,12 +46,97 @@ WHERE a.Activa=0 AND q.Estado IN(N'PENDIENTE',N'REINTENTO',N'BLOQUEADO') AND q.C
 
 public sealed class AlmacenStockAlertaWorker : BackgroundService
 {
+    private const int IntervaloOriginalSegundos = 30;
+    private const int IntervaloTestPredeterminadoSegundos = 120;
     private readonly IServiceScopeFactory _scopes;
-    public AlmacenStockAlertaWorker(IServiceScopeFactory scopes){_scopes=scopes;}
+    private readonly IConfiguration _config;
+    private readonly ILogger<AlmacenStockAlertaWorker> _logger;
+
+    public AlmacenStockAlertaWorker(
+        IServiceScopeFactory scopes,
+        IConfiguration config,
+        ILogger<AlmacenStockAlertaWorker> logger)
+    {
+        _scopes = scopes;
+        _config = config;
+        _logger = logger;
+    }
+
+    // Solo la instancia ERP_TEST puede utilizar la nueva frecuencia.
+    // No se confia en ASPNETCORE_ENVIRONMENT ni en el nombre del host de IIS.
+    private async Task<int> ResolverIntervaloAsync(string? cadena, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(cadena))
+            return IntervaloOriginalSegundos;
+
+        try
+        {
+            await using var cn = new SqlConnection(cadena);
+            await cn.OpenAsync(ct);
+            const string sql = """
+                SELECT CONVERT(bit, CASE
+                    WHEN DB_NAME() = N'ERP_QUELL'
+                     AND UPPER(CONVERT(nvarchar(128), SERVERPROPERTY('InstanceName'))) = N'ERP_TEST'
+                    THEN 1 ELSE 0 END);
+                """;
+            await using var cmd = new SqlCommand(sql, cn) { CommandTimeout = 5 };
+            if (!Convert.ToBoolean(await cmd.ExecuteScalarAsync(ct) ?? false))
+                return IntervaloOriginalSegundos;
+
+            var valor = _config["Rendimiento:AlertasStockTestIntervaloSegundos"];
+            var segundos = IntervaloTestPredeterminadoSegundos;
+            if (!string.IsNullOrWhiteSpace(valor) &&
+                (!int.TryParse(valor, out segundos) || segundos < 30 || segundos > 300))
+            {
+                _logger.LogWarning("Intervalo de alertas de stock TEST invalido (30 a 300 segundos). Se conserva el intervalo original.");
+                return IntervaloOriginalSegundos;
+            }
+
+            _logger.LogInformation("Monitor de stock ERP_TEST: intervalo de {Segundos} segundos.", segundos);
+            return segundos;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // No registrar cadenas de conexion ni datos sensibles.
+            _logger.LogWarning("No se pudo verificar la instancia del monitor de stock ({Tipo}). Se conserva la frecuencia original.", ex.GetType().Name);
+            return IntervaloOriginalSegundos;
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(30));
-        try{do{using var scope=_scopes.CreateScope();await scope.ServiceProvider.GetRequiredService<AlmacenStockAlertaService>().RevisarAsync(stoppingToken);}while(await timer.WaitForNextTickAsync(stoppingToken));}
-        catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){}
+        try
+        {
+            var cadenaVerificada = _config.GetConnectionString("DefaultConnection");
+            var intervalo = await ResolverIntervaloAsync(cadenaVerificada, stoppingToken);
+
+            // Revision inmediata al iniciar. No se acumulan ejecuciones durante
+            // una revision larga; cada ciclo espera despues de terminar.
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                var cadenaActual = _config.GetConnectionString("DefaultConnection");
+                if (!string.Equals(cadenaActual, cadenaVerificada, StringComparison.Ordinal))
+                {
+                    cadenaVerificada = cadenaActual;
+                    intervalo = await ResolverIntervaloAsync(cadenaVerificada, stoppingToken);
+                }
+
+                using (var scope = _scopes.CreateScope())
+                {
+                    await scope.ServiceProvider
+                        .GetRequiredService<AlmacenStockAlertaService>()
+                        .RevisarAsync(stoppingToken);
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(intervalo), stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
     }
 }
