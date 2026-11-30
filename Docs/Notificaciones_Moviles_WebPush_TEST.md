@@ -1,6 +1,8 @@
 # Notificaciones del ERP en celulares: diseño Web Push / PWA
 
-Estado: propuesta técnica para un piloto en ERP_TEST. Este documento no instala el componente ni habilita notificaciones móviles. La campana web y SMTP permanecen independientes.
+Estado: el frontend de avisos nativos y service worker de alcance dedicado se incorporan para escritorio. La propuesta de entrega remota Web Push sigue pendiente de implementación y validación en ERP_TEST; todavía no habilita la recepción con todas las páginas cerradas. La campana web y SMTP permanecen independientes.
+
+Ver [Notificaciones de escritorio](Notificaciones_Escritorio.md) para activación, alcance y pruebas de Windows. El mismo logo oficial se reutiliza en los avisos y favicon.
 
 ## Punto de partida
 

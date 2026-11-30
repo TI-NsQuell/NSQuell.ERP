@@ -71,6 +71,42 @@ namespace ERP.NSQuell.Controllers
             return Json(new { total });
         }
 
+        // Avisos nativos: misma visibilidad que la campana, sin exponer texto,
+        // URL ni datos operativos a la pantalla bloqueada de Windows.
+        // El cursor se establece al activar; los avisos históricos no se disparan.
+        [HttpGet("Escritorio")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> Escritorio(int usuarioEsperado, int empresaEsperada,
+            int? despuesDe = null, CancellationToken cancellationToken = default)
+        {
+            var (usuarioId, empresaId) = GetIds();
+            var sesionId = HttpContext.Session.GetInt32("UsuarioID")
+                ?? HttpContext.Session.GetInt32("UsuarioId");
+            if (usuarioId is not int uid || sesionId != uid ||
+                usuarioEsperado != uid || empresaEsperada != (empresaId ?? 0))
+                return Unauthorized();
+            if (despuesDe is < 0) return BadRequest();
+            if (!await _context.Usuarios.AsNoTracking()
+                .AnyAsync(u => u.UsuarioID == uid && u.Activo, cancellationToken))
+                return Forbid();
+
+            var visible = QueryVisiblesPara(uid, empresaId, DateTime.UtcNow);
+            var ultimo = await visible.Select(n => (int?)n.Id)
+                .MaxAsync(cancellationToken) ?? 0;
+            var nuevas = 0;
+            if (despuesDe is int cursor && ultimo > cursor)
+            {
+                nuevas = await visible
+                    .Where(n => n.Id > cursor && n.Id <= ultimo && !n.EsArchivada)
+                    .Where(n => !_context.NotificacionLecturas.Any(l =>
+                        l.NotificacionId == n.Id && l.UsuarioId == uid))
+                    .CountAsync(cancellationToken);
+            }
+
+            return Json(new { usuarioId = uid, empresaId = empresaId ?? 0,
+                cursor = ultimo, nuevas });
+        }
+
         [HttpGet("Listar")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> Listar(int pagina = 1, int tamanio = 12,

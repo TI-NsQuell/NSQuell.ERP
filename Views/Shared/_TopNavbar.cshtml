@@ -46,6 +46,15 @@
     var esKioscoCerrado =
         esProduccionOperador || esChoferKiosco;
 
+    // Identidad de esta página. El endpoint vuelve a comprobar sesión y usuario.
+    var escritorioUsuario = Context.Session.GetInt32("UsuarioID")
+        ?? Context.Session.GetInt32("UsuarioId") ?? 0;
+    var escritorioEmpresa = int.TryParse(User.FindFirst("EmpresaID")?.Value
+        ?? User.FindFirst("EmpresaId")?.Value, out var empresaClaimEscritorio)
+        && empresaClaimEscritorio > 0
+        ? empresaClaimEscritorio
+        : (Context.Session.GetInt32("EmpresaID") ?? Context.Session.GetInt32("EmpresaId") ?? 0);
+
     var navbarHomeUrl = esChoferKiosco
         ? (Url.Action("Index", "LogisticaChofer") ?? "/LogisticaChofer/Index")
         : esProduccionOperador
@@ -267,11 +276,41 @@
         background: rgba(244,123,32,.12);
     }
 
+    .nsq-desktop-notif {
+        padding: .65rem .9rem;
+        border-bottom: 1px solid var(--line, rgba(148,163,184,.25));
+        background: var(--bg-soft, transparent);
+        color: var(--ink, inherit);
+    }
+
+    .nsq-desktop-notif-heading {
+        display: flex;
+        align-items: center;
+        gap: .45rem;
+        font-size: .82rem;
+        font-weight: 750;
+    }
+
+    .nsq-desktop-notif-status {
+        margin: .3rem 0 .5rem;
+        font-size: .75rem;
+        line-height: 1.35;
+        color: var(--muted, inherit);
+    }
+
+    .nsq-desktop-notif-actions {
+        display: flex;
+        gap: .4rem;
+        flex-wrap: wrap;
+    }
+
+    .nsq-desktop-notif-actions [hidden] { display: none !important; }
+
     .notif-list {
         list-style: none;
         margin: 0;
         padding: .45rem;
-        max-height: 390px;
+        max-height: 275px;
         overflow-y: auto;
     }
 
@@ -840,7 +879,31 @@
                 </a>
 
                 <div id="notifDropdown" class="notif-dropdown" aria-labelledby="btnNotificaciones">
-                    <div class="notif-header"><strong>Notificaciones</strong></div>
+                    <div class="notif-header d-flex align-items-center gap-2">
+                        <img src="~/Imagenes/logo-quell.png" asp-append-version="true" alt="" width="30" height="30" style="object-fit:contain" />
+                        <strong>Notificaciones</strong>
+                    </div>
+                    @if (!esKioscoCerrado && User.Identity?.IsAuthenticated == true && escritorioUsuario > 0)
+                    {
+                        <section id="nsqDesktopNotifications"
+                                 data-usuario="@escritorioUsuario"
+                                 data-empresa="@escritorioEmpresa"
+                                 data-api="@Url.Content("~/Notificaciones/Escritorio")"
+                                 data-worker="@Url.Content("~/nsq-notificaciones-sw.js")"
+                                 data-scope="@Url.Content("~/Notificaciones/")"
+                                 data-icon="@Url.Content("~/Imagenes/logo-quell.png")"
+                                 class="nsq-desktop-notif">
+                            <div class="nsq-desktop-notif-heading">
+                                <i class="fa-solid fa-desktop" aria-hidden="true"></i>
+                                <span>Avisos en este dispositivo</span>
+                            </div>
+                            <div id="nsqDesktopStatus" class="nsq-desktop-notif-status" role="status" aria-live="polite">Comprobando compatibilidad…</div>
+                            <div class="nsq-desktop-notif-actions">
+                                <button type="button" id="nsqDesktopEnable" class="btn btn-sm btn-outline-primary" disabled>Activar avisos</button>
+                                <button type="button" id="nsqDesktopTest" class="btn btn-sm btn-outline-secondary" hidden>Probar aviso</button>
+                            </div>
+                        </section>
+                    }
                     <ul id="notifList" class="notif-list"></ul>
                 </div>
             </div>
@@ -1108,6 +1171,7 @@
                 const data = await getJson('/Notificaciones/Contar');
                 const total = data.total ?? data.unread ?? data.count ?? 0;
                 renderBadge(total);
+                document.dispatchEvent(new Event('nsq:notificaciones:poll'));
             } catch (e) {
                 console.error('Contar:', e);
             }
@@ -1376,13 +1440,13 @@
         window.Notificaciones = {
             actualizarContador,
             cargarLista,
-            abrir: async () => {
+            abrir: async (marcarLeidas = true) => {
                 dropdown.setAttribute('data-open', '1');
                 dropdown.style.display = 'block';
 
                 await cargarLista();
 
-                if (!yaMarqueEnEstaApertura) {
+                if (marcarLeidas && !yaMarqueEnEstaApertura) {
                     yaMarqueEnEstaApertura = true;
                     await marcarTodasAlAbrir();
                 }
@@ -1390,6 +1454,7 @@
         };
     })();
 </script>
+<script src="~/js/notificaciones-escritorio.js" asp-append-version="true" defer></script>
 
 <script>
     document.addEventListener('DOMContentLoaded', function () {
