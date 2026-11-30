@@ -47,6 +47,30 @@ public sealed partial class ProduccionController
         public int? AuxiliarID { get; set; }
     }
 
+    // Exclusivo de la bandeja de lectura. No se comparte entre solicitudes,
+    // usuarios, conexiones o transacciones que modifiquen personal.
+    private sealed class ContextoLecturaPersonalBandeja
+    {
+        public bool? DisponibleV2 { get; set; }
+        public bool? TieneExcepciones { get; set; }
+        public bool? TieneLegado { get; set; }
+        public List<TurnoResolverV2>? Turnos { get; set; }
+        public Dictionary<(DateTime SemanaA, DateTime SemanaB), List<CoberturaResolverV2>> Coberturas { get; } = new();
+        public Dictionary<int, (int? Id, string? Nombre)> Personas { get; } = new();
+    }
+
+    private static async Task<(int? Id, string? Nombre)> NombrePersonaBandejaAsync(
+        int? personaId, SqlConnection cn, SqlTransaction? tx, ContextoLecturaPersonalBandeja? contexto)
+    {
+        if (!personaId.HasValue) return (null, null);
+        if (contexto != null && contexto.Personas.TryGetValue(personaId.Value, out var guardado))
+            return guardado;
+
+        var nombre = await NombrePersonaResolverV2Async(personaId, cn, tx);
+        if (contexto != null) contexto.Personas[personaId.Value] = nombre;
+        return nombre;
+    }
+
     private static DateTime InicioSemanaResolverV2(DateTime fecha)
     {
         var y = ISOWeek.GetYear(fecha);
@@ -186,19 +210,24 @@ WHERE PersonaID=@ID;";
             DateTime momento,
             DateTime? momentoAlterno,
             SqlConnection cn,
-            SqlTransaction? tx)
+            SqlTransaction? tx,
+            ContextoLecturaPersonalBandeja? contexto = null)
     {
         if(programaProduccionId<=0) return null;
+        // Las operaciones con transaccion conservan lecturas originales.
+        if (tx != null) contexto = null;
 
-        if(await V2DisponibleAsync(cn,tx))
+        var disponible = contexto?.DisponibleV2 ?? await V2DisponibleAsync(cn,tx);
+        if (contexto != null) contexto.DisponibleV2 = disponible;
+        if(disponible)
         {
             var v2=await ObtenerPersonalProgramadoV2Async(
-                programaProduccionId,momento,momentoAlterno,cn,tx);
+                programaProduccionId,momento,momentoAlterno,cn,tx,contexto);
             if(v2!=null) return v2;
         }
 
         return await ObtenerPersonalProgramadoLegadoV2Async(
-            programaProduccionId,momento,momentoAlterno,cn,tx);
+            programaProduccionId,momento,momentoAlterno,cn,tx,contexto);
     }
 
     private static async Task<PersonalProgramadoProduccionInterno?>
@@ -207,7 +236,8 @@ WHERE PersonaID=@ID;";
             DateTime momento,
             DateTime? alterno,
             SqlConnection cn,
-            SqlTransaction? tx)
+            SqlTransaction? tx,
+            ContextoLecturaPersonalBandeja? contexto = null)
     {
         const string programaSql=@"
 SELECT TOP(1)
@@ -259,10 +289,16 @@ WHERE po.PersonaID IS NOT NULL OR ex.OperadorSustitutoID IS NOT NULL;";
 
         int? operadorId=null; string? operadorNombre=null; var fuente="V2";
         // OBJECT_ID inside a query does not prevent name resolution. Check table first.
-        var tieneExcepciones=false;
-        const string exExiste="SELECT CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Produccion_OperadorExcepciones',N'U') IS NULL THEN 0 ELSE 1 END);";
-        await using(var exCmd=tx==null?new SqlCommand(exExiste,cn):new SqlCommand(exExiste,cn,tx))
+        bool tieneExcepciones;
+        if (contexto?.TieneExcepciones is bool existeGuardado)
+            tieneExcepciones = existeGuardado;
+        else
+        {
+            const string exExiste="SELECT CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Produccion_OperadorExcepciones',N'U') IS NULL THEN 0 ELSE 1 END);";
+            await using var exCmd=tx==null?new SqlCommand(exExiste,cn):new SqlCommand(exExiste,cn,tx);
             tieneExcepciones=Convert.ToBoolean(await exCmd.ExecuteScalarAsync() ?? false);
+            if (contexto != null) contexto.TieneExcepciones = tieneExcepciones;
+        }
 
         var opSql=tieneExcepciones?operadorSql:@"
 SELECT TOP(1) po.PersonaID AS OperadorID,
@@ -317,10 +353,19 @@ ORDER BY po.ProgramaOperadorID DESC;";
             }
         }
 
-        var turnos=await CargarTurnosResolverV2Async(cn,tx);
+        var turnos = contexto?.Turnos ?? await CargarTurnosResolverV2Async(cn,tx);
+        if (contexto != null) contexto.Turnos = turnos;
         var semanaHoy=InicioSemanaResolverV2(objetivo.Date);
         var semanaAyer=InicioSemanaResolverV2(objetivo.Date.AddDays(-1));
-        var coberturas=await CargarCoberturasResolverV2Async(semanaHoy,semanaAyer,cn,tx);
+        var claveSemanas = (semanaHoy, semanaAyer);
+        List<CoberturaResolverV2> coberturas;
+        if (contexto != null && contexto.Coberturas.TryGetValue(claveSemanas, out var coberturaGuardada))
+            coberturas = coberturaGuardada;
+        else
+        {
+            coberturas = await CargarCoberturasResolverV2Async(semanaHoy,semanaAyer,cn,tx);
+            if (contexto != null) contexto.Coberturas[claveSemanas] = coberturas;
+        }
 
         var aplicables=turnos
             .Where(t=>TurnoCubreResolverV2(t,objetivo))
@@ -348,9 +393,9 @@ ORDER BY po.ProgramaOperadorID DESC;";
         var cSmed=Elegir(x=>x.SmedID);
         var cAux=Elegir(x=>x.AuxiliarID);
 
-        var tec=await NombrePersonaResolverV2Async(cTec?.TecnicoID,cn,tx);
-        var smed=await NombrePersonaResolverV2Async(cSmed?.SmedID,cn,tx);
-        var aux=await NombrePersonaResolverV2Async(cAux?.AuxiliarID,cn,tx);
+        var tec=await NombrePersonaBandejaAsync(cTec?.TecnicoID,cn,tx,contexto);
+        var smed=await NombrePersonaBandejaAsync(cSmed?.SmedID,cn,tx,contexto);
+        var aux=await NombrePersonaBandejaAsync(cAux?.AuxiliarID,cn,tx,contexto);
 
         var turnoProd=aplicables
             .Where(x=>string.Equals(x.Turno.TipoTurno,"Regular",StringComparison.OrdinalIgnoreCase))
@@ -390,14 +435,21 @@ ORDER BY po.ProgramaOperadorID DESC;";
             DateTime momento,
             DateTime? momentoAlterno,
             SqlConnection cn,
-            SqlTransaction? tx)
+            SqlTransaction? tx,
+            ContextoLecturaPersonalBandeja? contexto = null)
     {
-        const string existeSql=@"
-SELECT CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Produccion_ProgramaPersonalAsignaciones',N'U') IS NULL THEN 0 ELSE 1 END);";
-        await using(var existe=tx==null?new SqlCommand(existeSql,cn):new SqlCommand(existeSql,cn,tx))
+        bool disponible;
+        if (contexto?.TieneLegado is bool legadoGuardado)
+            disponible = legadoGuardado;
+        else
         {
-            if(!Convert.ToBoolean(await existe.ExecuteScalarAsync() ?? false)) return null;
+            const string existeSql=@"
+SELECT CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Produccion_ProgramaPersonalAsignaciones',N'U') IS NULL THEN 0 ELSE 1 END);";
+            await using var existe=tx==null?new SqlCommand(existeSql,cn):new SqlCommand(existeSql,cn,tx);
+            disponible=Convert.ToBoolean(await existe.ExecuteScalarAsync() ?? false);
+            if (contexto != null) contexto.TieneLegado = disponible;
         }
+        if (!disponible) return null;
 
         const string sql=@"
 SELECT TOP(1)

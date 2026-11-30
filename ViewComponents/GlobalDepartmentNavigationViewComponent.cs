@@ -384,6 +384,15 @@ ORDER BY
 
     private void EnrichPermittedMenuSectionsFromViews(GlobalDepartmentNavigationVm vm)
     {
+        // Indexar los descriptores MVC una vez por carga. Los permisos y
+        // propietarios se siguen resolviendo desde el modelo de este usuario.
+        var accionesPorControlador = _actionProvider.ActionDescriptors.Items
+            .OfType<ControllerActionDescriptor>()
+            .ToLookup(x => x.ControllerName, StringComparer.OrdinalIgnoreCase);
+
+        var accionesPorSeccion = new Dictionary<string, List<ControllerActionDescriptor>>(
+            StringComparer.OrdinalIgnoreCase);
+
         foreach (var group in vm.Groups)
         {
             foreach (var menu in group.Menus)
@@ -422,22 +431,21 @@ ORDER BY
                     if (!Directory.Exists(viewDirectory))
                         continue;
 
-                    var actions = _actionProvider.ActionDescriptors.Items
-                        .OfType<ControllerActionDescriptor>()
-                        .Where(x =>
-                            x.ControllerName.Equals(
-                                controller,
-                                StringComparison.OrdinalIgnoreCase))
-                        .Where(IsReadOnlyNavigableAction)
-                        .Where(x => IsUsefulNavigationActionName(x.ActionName))
-                        .GroupBy(
-                            x => x.ActionName,
-                            StringComparer.OrdinalIgnoreCase)
-                        .Select(x => x.First())
-                        .OrderBy(x => NavigationActionOrder(x.ActionName))
-                        .ThenBy(x => FriendlyActionName(x.ActionName))
-                        .Take(10)
-                        .ToList();
+                    if (!accionesPorSeccion.TryGetValue(controller, out var actions))
+                    {
+                        actions = accionesPorControlador[controller]
+                            .Where(IsReadOnlyNavigableAction)
+                            .Where(x => IsUsefulNavigationActionName(x.ActionName))
+                            .GroupBy(
+                                x => x.ActionName,
+                                StringComparer.OrdinalIgnoreCase)
+                            .Select(x => x.First())
+                            .OrderBy(x => NavigationActionOrder(x.ActionName))
+                            .ThenBy(x => FriendlyActionName(x.ActionName))
+                            .Take(10)
+                            .ToList();
+                        accionesPorSeccion.Add(controller, actions);
+                    }
 
                     foreach (var action in actions)
                     {

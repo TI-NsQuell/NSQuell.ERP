@@ -414,10 +414,15 @@ IF @@ROWCOUNT<>1
             await cmd.ExecuteNonQueryAsync();
         }
 
-        private static async Task<List<ProduccionRegistroHoraAjusteProduccionVm>> ObtenerAjustesProduccionRegistroHoraAsync(int registroHoraId, SqlConnection cn)
+        private static Task<List<ProduccionRegistroHoraAjusteProduccionVm>> ObtenerAjustesProduccionRegistroHoraAsync(int registroHoraId, SqlConnection cn)
+            => ObtenerAjustesProduccionRegistrosHoraAsync(new[] { registroHoraId }, cn);
+
+        private static async Task<List<ProduccionRegistroHoraAjusteProduccionVm>> ObtenerAjustesProduccionRegistrosHoraAsync(
+            IEnumerable<int> registroHoraIds, SqlConnection cn)
         {
+            var ids = registroHoraIds.Where(id => id > 0).Distinct().ToArray();
             var lista = new List<ProduccionRegistroHoraAjusteProduccionVm>();
-            if (registroHoraId <= 0) return lista;
+            if (ids.Length == 0) return lista;
             await using (var cmdExiste = new SqlCommand(@"SELECT CASE WHEN OBJECT_ID(N'dbo.Produccion_RegistroHoraAjustesProduccion',N'U') IS NULL THEN 0 ELSE 1 END;", cn))
             {
                 if (Convert.ToInt32(await cmdExiste.ExecuteScalarAsync()) == 0) return lista;
@@ -441,17 +446,14 @@ SELECT
 FROM dbo.Produccion_RegistroHoraAjustesProduccion a
 LEFT JOIN dbo.Usuarios u ON u.UsuarioID=a.UsuarioAjusteID
 LEFT JOIN dbo.Persona p ON p.PersonaID=u.PersonaID
-WHERE a.RegistroHoraID=@RegistroHoraID
+WHERE a.RegistroHoraID IN (/*NSQ_IDS*/)
   AND a.Activo=1
-ORDER BY a.FechaAjuste DESC,a.AjusteProduccionID DESC;";
-            await using var cmd = new SqlCommand(sql, cn);
-            cmd.Parameters.Add("@RegistroHoraID", SqlDbType.Int).Value = registroHoraId;
-            await using var rd = await cmd.ExecuteReaderAsync();
-            while (await rd.ReadAsync())
+ORDER BY a.RegistroHoraID,a.FechaAjuste DESC,a.AjusteProduccionID DESC;";
+            return await ERP.NSQuell.Helpers.SqlLecturaPorIds.LeerAsync(cn, null, ids, sql, rd =>
             {
                 var usuarioNombre = rd["UsuarioAjusteNombre"] == DBNull.Value ? string.Empty : rd["UsuarioAjusteNombre"]?.ToString()?.Trim() ?? string.Empty;
                 var usuarioAjusteId = Convert.ToInt32(rd["UsuarioAjusteID"]);
-                lista.Add(new ProduccionRegistroHoraAjusteProduccionVm
+                return new ProduccionRegistroHoraAjusteProduccionVm
                 {
                     AjusteProduccionID = Convert.ToInt64(rd["AjusteProduccionID"]),
                     RegistroHoraID = Convert.ToInt32(rd["RegistroHoraID"]),
@@ -467,9 +469,8 @@ ORDER BY a.FechaAjuste DESC,a.AjusteProduccionID DESC;";
                     UsuarioAjusteNombre = string.IsNullOrWhiteSpace(usuarioNombre) ? $"Usuario #{usuarioAjusteId}" : usuarioNombre,
                     FechaAjuste = Convert.ToDateTime(rd["FechaAjuste"]),
                     Activo = rd["Activo"] != DBNull.Value && Convert.ToBoolean(rd["Activo"])
-                });
-            }
-            return lista;
+                };
+            });
         }
     }
 }
