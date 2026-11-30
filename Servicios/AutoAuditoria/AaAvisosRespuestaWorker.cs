@@ -67,11 +67,12 @@ IF NOT EXISTS(SELECT 1 FROM aa.V4Config WHERE Id=1 AND Activo=1) OR NOT EXISTS(S
 INSERT aa.AvisosRespuesta(SolicitudID,Destinatario)
 SELECT s.Id,d.Correo FROM aa.Solicitudes s CROSS JOIN (VALUES(N'compras.gq@nsquell.com.mx'),(N'sgc.gq@nsquell.com.mx'),(N'sistemas.gq@nsquell.com.mx')) d(Correo)
 CROSS JOIN aa.V4Config c WHERE c.Id=1 AND c.Activo=1 AND s.RespondidaUtc>=c.InicioUtc AND s.RespondidaUtc IS NOT NULL
+AND (@aaTest=0 OR d.Correo=N'sistemas.gq@nsquell.com.mx')
 AND NOT EXISTS(SELECT 1 FROM aa.AvisosRespuesta a WHERE a.SolicitudID=s.Id AND a.Destinatario=d.Correo)
-AND (d.Correo<>N'sistemas.gq@nsquell.com.mx' OR NOT EXISTS(SELECT 1 FROM aa.AvisosRespuesta previo WHERE previo.SolicitudID=s.Id));
+AND (@aaTest=1 OR d.Correo<>N'sistemas.gq@nsquell.com.mx' OR NOT EXISTS(SELECT 1 FROM aa.AvisosRespuesta previo WHERE previo.SolicitudID=s.Id));
 -- If a process died during sending, do not risk duplicate SMTP delivery.
 UPDATE aa.AvisosRespuesta SET Estado='INCIERTO',Reserva=NULL WHERE Estado='ENVIANDO' AND UltimoIntentoUtc<DATEADD(minute,-5,SYSUTCDATETIME());
-;WITH q AS(SELECT TOP(1) * FROM aa.AvisosRespuesta WITH(UPDLOCK,ROWLOCK) WHERE Estado IN('PENDIENTE','BLOQUEADO','CONFIG') AND ProximoIntentoUtc<=SYSUTCDATETIME() ORDER BY SolicitudID,Destinatario)
+;WITH q AS(SELECT TOP(1) * FROM aa.AvisosRespuesta WITH(UPDLOCK,ROWLOCK) WHERE Estado IN('PENDIENTE','BLOQUEADO','CONFIG') AND (@aaTest=0 OR Destinatario=N'sistemas.gq@nsquell.com.mx') AND ProximoIntentoUtc<=SYSUTCDATETIME() ORDER BY SolicitudID,Destinatario)
 UPDATE q SET Estado='ENVIANDO',Reserva=@lease,Intentos=Intentos+1,UltimoIntentoUtc=SYSUTCDATETIME();
 COMMIT;
 SELECT a.SolicitudID,a.Destinatario,s.Folio,s.Empresa,s.RespondidaUtc,

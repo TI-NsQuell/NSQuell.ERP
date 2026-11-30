@@ -15,6 +15,7 @@ namespace ERP.NSQuell.Servicios
         private readonly CorreoOpciones _correoOpt;
         private readonly string _cs;
         private readonly IHostEnvironment _env;
+        private Task<ModoCorreoErp>? _modoCorreo;
         private readonly ILogger<ServicioNotificaciones> _logger; // ✅ AGREGADO
 
         public ServicioNotificaciones(
@@ -69,56 +70,86 @@ namespace ERP.NSQuell.Servicios
             public List<string> Mensajes { get; set; } = new();
         }
 
-        private async Task EnviarCorreoAsync(string para, string asunto, string html)
+        internal Task<ModoCorreoErp> ResolverModoCorreoAsync() =>
+            _modoCorreo ??= VerificarModoCorreoAsync();
+
+        private async Task<ModoCorreoErp> VerificarModoCorreoAsync()
         {
-            if (string.IsNullOrWhiteSpace(_correoOpt.SmtpHost) || string.IsNullOrWhiteSpace(_correoOpt.Remitente))
-            {
-                _logger.LogWarning("SmtpHost o Remitente vacíos. Correo NO enviado.");
-                return;
-            }
-
-            if (!PuedeEnviarA(para))
-            {
-                _logger.LogWarning("Bloqueado por candados: {Para} (SoloPruebas={SP}, ListaBlanca={LB})",
-                    para, _correoOpt.SoloPruebas, _correoOpt.ListaBlanca);
-                return;
-            }
-
-            _logger.LogInformation("Enviando correo: Para={Para}, Host={Host}:{Port}, Security={Sec}",
-                para, _correoOpt.SmtpHost, _correoOpt.SmtpPort, _correoOpt.Security);
-
-            var msg = new MimeMessage();
-            msg.From.Add(new MailboxAddress(_correoOpt.NombreRemitente ?? "", _correoOpt.Remitente));
-            msg.To.Add(MailboxAddress.Parse(para));
-            msg.Subject = asunto;
-            msg.Body = new BodyBuilder { HtmlBody = html }.ToMessageBody();
-
-            using var smtp = new SmtpClient
-            {
-                Timeout = 20000
-            };
-
             try
             {
-                // NSQ_NOTIFICACIONES_DEPARTAMENTALES_V1_1: usar HELO automático de MailKit.
-
-
-                await smtp.ConnectAsync(_correoOpt.SmtpHost, _correoOpt.SmtpPort, ToSecureOption(_correoOpt.Security));
-                smtp.AuthenticationMechanisms.Remove("XOAUTH2");
-
-                if (!string.IsNullOrEmpty(_correoOpt.Usuario))
-                    await smtp.AuthenticateAsync(_correoOpt.Usuario, _correoOpt.Contrasena);
-
-                await smtp.SendAsync(msg);
-                _logger.LogInformation("✅ Correo enviado exitosamente a {Para}", para);
-                await smtp.DisconnectAsync(true);
+                await using var cn=new Microsoft.Data.SqlClient.SqlConnection(_cs);
+                await cn.OpenAsync();
+                return await PoliticaCorreoEntorno.LeerAsync(cn,_env);
             }
-            catch (Exception ex)
+            catch(Exception ex)
             {
-                _logger.LogError(ex, "❌ Error enviando correo a {Para}", para);
-             //   throw;
-             return;
+                _logger.LogWarning("Correo bloqueado: no se verificó el ambiente SQL ({Tipo}).",ex.GetType().Name);
+                return ModoCorreoErp.Bloqueado;
             }
+        }
+
+        private async Task EnviarCorreoAsync(string para, string asunto, string html)
+        {
+            await EnviarCorreoConResultadoAsync(para,asunto,html);
+        }
+
+        internal async Task<ResultadoEnvio> EnviarCorreoConResultadoAsync(string para,string asunto,string html)
+        {
+            var resultado=new ResultadoEnvio{Encontrados=1};
+            var modo=await ResolverModoCorreoAsync();
+            if(modo==ModoCorreoErp.Bloqueado || !_correoOpt.Habilitado)
+            {
+                resultado.FiltradosPorCandados=1;
+                resultado.Mensajes.Add("Correo bloqueado: ambiente no autorizado o envío deshabilitado.");
+                return resultado;
+            }
+            if(modo==ModoCorreoErp.Test)
+            {
+                para=PoliticaCorreoEntorno.DestinoTest;
+                asunto=PoliticaCorreoEntorno.AsuntoTest(asunto);
+            }
+            else if(!PuedeEnviarA(para))
+            {
+                resultado.FiltradosPorCandados=1;
+                resultado.Mensajes.Add("Correo bloqueado por configuración SMTP.");
+                return resultado;
+            }
+            if(string.IsNullOrWhiteSpace(_correoOpt.SmtpHost) ||
+               string.IsNullOrWhiteSpace(_correoOpt.Remitente) || !EmailValido(para))
+            {
+                resultado.Errores=1;
+                resultado.Mensajes.Add("Configuración SMTP o destinatario inválido.");
+                return resultado;
+            }
+            try
+            {
+                var msg=new MimeMessage();
+                msg.From.Add(new MailboxAddress(_correoOpt.NombreRemitente??"",_correoOpt.Remitente));
+                msg.To.Add(MailboxAddress.Parse(para));
+                msg.Subject=asunto;
+                msg.Body=new BodyBuilder{HtmlBody=html}.ToMessageBody();
+                using var smtp=new SmtpClient{Timeout=20000};
+                using var plazo=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+                var seguridad=ToSecureOption(_correoOpt.Security);
+                if(seguridad==SecureSocketOptions.Auto)
+                    seguridad=_correoOpt.SmtpPort==465?SecureSocketOptions.SslOnConnect:SecureSocketOptions.StartTls;
+                await smtp.ConnectAsync(_correoOpt.SmtpHost,_correoOpt.SmtpPort,seguridad,plazo.Token);
+                smtp.AuthenticationMechanisms.Remove("XOAUTH2");
+                if(!string.IsNullOrEmpty(_correoOpt.Usuario))
+                    await smtp.AuthenticateAsync(_correoOpt.Usuario,_correoOpt.Contrasena,plazo.Token);
+                await smtp.SendAsync(msg,plazo.Token);
+                resultado.Enviados=1;
+                resultado.Mensajes.Add(modo==ModoCorreoErp.Test
+                    ?"SMTP aceptó la copia exclusiva de TEST para Sistemas.":"SMTP aceptó el correo.");
+                try{await smtp.DisconnectAsync(true,plazo.Token);}catch{}
+            }
+            catch(Exception ex)
+            {
+                resultado.Errores=1;
+                resultado.Mensajes.Add("SMTP no confirmó el envío: "+ex.GetType().Name);
+                _logger.LogWarning("SMTP no confirmó el envío ({Tipo}).",ex.GetType().Name);
+            }
+            return resultado;
         }
 
         // ✅ VERSIÓN CON LOGGING Y RESULTADO
@@ -135,6 +166,13 @@ namespace ERP.NSQuell.Servicios
                 resultado.Mensajes.Add("No se recibieron PersonaIDs");
                 return resultado;
             }
+
+            var modo=await ResolverModoCorreoAsync();
+            if(modo==ModoCorreoErp.Test)
+                return await EnviarCorreoConResultadoAsync(PoliticaCorreoEntorno.DestinoTest,asunto,html);
+            if(modo!=ModoCorreoErp.Produccion)
+                return new ResultadoEnvio{Encontrados=ids.Count,FiltradosPorCandados=ids.Count,
+                    Mensajes=new List<string>{"Ambiente SQL no autorizado para correo."}};
 
             var correos = await GetCorreosPersonasAsync(ids);
             _logger.LogInformation("GetCorreosPersonasAsync retornó {Count} correos: {Correos}",
@@ -180,7 +218,7 @@ namespace ERP.NSQuell.Servicios
             {
                 var msg = new MimeMessage();
                 msg.From.Add(new MailboxAddress(_correoOpt.NombreRemitente ?? "", _correoOpt.Remitente));
-                msg.To.Add(MailboxAddress.Parse(_correoOpt.Remitente)); // dummy To
+                // BCC solamente: no enviar copia al remitente.
 
                 foreach (var c in correosFiltrados.Distinct())
                     msg.Bcc.Add(MailboxAddress.Parse(c));
@@ -241,6 +279,13 @@ namespace ERP.NSQuell.Servicios
                 resultado.Mensajes.Add("No se recibieron UsuarioIDs");
                 return resultado;
             }
+
+            var modo=await ResolverModoCorreoAsync();
+            if(modo==ModoCorreoErp.Test)
+                return await EnviarCorreoConResultadoAsync(PoliticaCorreoEntorno.DestinoTest,asunto,html);
+            if(modo!=ModoCorreoErp.Produccion)
+                return new ResultadoEnvio{Encontrados=idsUsuarios.Count,FiltradosPorCandados=idsUsuarios.Count,
+                    Mensajes=new List<string>{"Ambiente SQL no autorizado para correo."}};
 
             var personaIds = await GetPersonaIdsPorUsuariosAsync(idsUsuarios);
             _logger.LogInformation(
@@ -304,20 +349,13 @@ namespace ERP.NSQuell.Servicios
                 return resultado;
             }
 
-            // Conserva el comportamiento de To directo cuando solo queda un correo.
             if (correosFiltrados.Count == 1)
             {
-                try
-                {
-                    await EnviarCorreoAsync(correosFiltrados[0], asunto, html);
-                    resultado.Enviados = 1;
-                }
-                catch (Exception ex)
-                {
-                    resultado.Errores++;
-                    resultado.Mensajes.Add($"Error enviando a {correosFiltrados[0]}: {ex.Message}");
-                }
-
+                var envio=await EnviarCorreoConResultadoAsync(correosFiltrados[0],asunto,html);
+                resultado.Enviados=envio.Enviados;
+                resultado.Errores=envio.Errores;
+                resultado.FiltradosPorCandados+=envio.FiltradosPorCandados;
+                resultado.Mensajes.AddRange(envio.Mensajes);
                 return resultado;
             }
 
@@ -369,7 +407,7 @@ namespace ERP.NSQuell.Servicios
             {
                 var msg = new MimeMessage();
                 msg.From.Add(new MailboxAddress(_correoOpt.NombreRemitente ?? "", _correoOpt.Remitente));
-                msg.To.Add(MailboxAddress.Parse(_correoOpt.Remitente));
+                // BCC solamente.
 
                 foreach (var correo in destinatarios)
                     msg.Bcc.Add(MailboxAddress.Parse(correo));
@@ -526,6 +564,7 @@ SELECT DISTINCT p.PersonaID
 FROM Usuarios u
 JOIN Persona p ON p.PersonaID = u.PersonaID
 WHERE u.UsuarioID IN ({string.Join(",", paramNames)})
+  AND u.Activo=1 AND ISNULL(p.EsColaboradorActivo,0)=1
   AND p.Correo IS NOT NULL
   AND LTRIM(RTRIM(p.Correo)) <> ''";
 
@@ -569,22 +608,26 @@ WHERE u.UsuarioID IN ({string.Join(",", paramNames)})
         // The existing legacy EnviarCorreoDirectoAsync returns void and swallows SMTP errors.
         public async Task<string> EnviarInvitacionAutoAuditoriaTestAsync(string para, string asunto, string html, bool avisoInterno = false, bool produccion = false)
         {
-            if (!_correoOpt.Habilitado || (produccion && !_env.IsProduction())) return "CORREO_BLOQUEADO";
-            // TEST conserva la lista blanca. PROD requiere modo validado y habilitacion expresa
-            // en el controlador; solo este modulo permite destinatarios externos.
-            var allowed = (_correoOpt.ListaBlanca ?? string.Empty)
-                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Any(x => string.Equals(x, para, StringComparison.OrdinalIgnoreCase));
-            // Only the two explicitly authorized internal addresses can receive response notices in TEST.
-            // This does not alter the global whitelist, nor the invitation restrictions.
-            if (avisoInterno)
+            if (!_correoOpt.Habilitado) return "CORREO_BLOQUEADO";
+            var modo=await ResolverModoCorreoAsync();
+            if(modo==ModoCorreoErp.Bloqueado ||
+               (produccion && modo!=ModoCorreoErp.Produccion) ||
+               (!produccion && modo!=ModoCorreoErp.Test)) return "CORREO_BLOQUEADO";
+            if(modo==ModoCorreoErp.Test)
             {
-                if (!string.Equals(para, "compras.gq@nsquell.com.mx", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(para, "sgc.gq@nsquell.com.mx", StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(para, "sistemas.gq@nsquell.com.mx", StringComparison.OrdinalIgnoreCase))
-                    return "CORREO_BLOQUEADO";
+                para=PoliticaCorreoEntorno.DestinoTest;
+                asunto=PoliticaCorreoEntorno.AsuntoTest(asunto);
             }
-            else if (!produccion && (!allowed || !PuedeEnviarA(para))) return "CORREO_BLOQUEADO";
+            else
+            {
+                // Invitaciones externas conservan la habilitacion expresa del controlador.
+                if(avisoInterno &&
+                   !string.Equals(para,"compras.gq@nsquell.com.mx",StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(para,"sgc.gq@nsquell.com.mx",StringComparison.OrdinalIgnoreCase) &&
+                   !string.Equals(para,"sistemas.gq@nsquell.com.mx",StringComparison.OrdinalIgnoreCase))
+                    return "CORREO_BLOQUEADO";
+                if(!PuedeEnviarA(para)) return "CORREO_BLOQUEADO";
+            }
             if (string.IsNullOrWhiteSpace(_correoOpt.SmtpHost)) return "CORREO_FALTA_HOST";
             if (string.IsNullOrWhiteSpace(_correoOpt.Remitente)) return "CORREO_FALTA_FROM";
             if (!string.IsNullOrWhiteSpace(_correoOpt.Usuario) && string.IsNullOrWhiteSpace(_correoOpt.Contrasena)) return "CORREO_FALTA_PASS";

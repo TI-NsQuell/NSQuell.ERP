@@ -62,14 +62,18 @@ public sealed class NotificacionCorreoErpService
             return new ServicioNotificaciones.ResultadoEnvio { Encontrados=ids.Count, FiltradosPorCandados=ids.Count, Mensajes=new List<string>{motivoBloqueo} };
         }
 
-        var entorno = ResolverEntornoErp();
+        var modo=await _correo.ResolverModoCorreoAsync();
+        if(modo==ModoCorreoErp.Bloqueado)
+            return new ServicioNotificaciones.ResultadoEnvio{Encontrados=ids.Count,
+                FiltradosPorCandados=ids.Count,Mensajes=new List<string>{"Ambiente SQL no autorizado."}};
+        var entorno=modo==ModoCorreoErp.Test?"TEST":"PRODUCCION";
         var prefijoEntorno = entorno == "TEST" ? "[TEST]" : string.Empty;
 
         var asunto = urgente
             ? $"{prefijoEntorno}[URGENTE][NS QUELL] {titulo}"
             : $"{prefijoEntorno}[NS QUELL] {titulo}";
 
-        var urlAbsoluta = ConstruirUrlAbsoluta(urlDestino);
+        var urlAbsoluta = ConstruirUrlAbsoluta(urlDestino,modo);
         var boton = string.IsNullOrWhiteSpace(textoBoton)
             ? ResolverTextoBoton(codigoEvento)
             : textoBoton.Trim();
@@ -86,56 +90,8 @@ public sealed class NotificacionCorreoErpService
 
         try
         {
-            /*
-             * En SoloPruebas NO intentamos mandar a los usuarios reales del
-             * departamento porque el servicio SMTP los bloquearía por whitelist.
-             * En su lugar se manda una copia de prueba a ListaBlanca.
-             * En producción (SoloPruebas=false) sí se usan los UsuarioID reales.
-             */
-            if (_opciones.SoloPruebas)
-            {
-                var whitelist = (_opciones.ListaBlanca ?? string.Empty)
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
-
-                if (_opciones.MaxDestinatariosEnPrueba > 0)
-                    whitelist = whitelist.Take(_opciones.MaxDestinatariosEnPrueba).ToList();
-
-                var resultadoPrueba = new ServicioNotificaciones.ResultadoEnvio
-                {
-                    Encontrados = ids.Count
-                };
-
-                if (!_opciones.Habilitado)
-                {
-                    resultadoPrueba.FiltradosPorCandados = ids.Count;
-                    resultadoPrueba.Mensajes.Add("Correo deshabilitado globalmente.");
-                    return resultadoPrueba;
-                }
-
-                if (whitelist.Count == 0)
-                {
-                    resultadoPrueba.FiltradosPorCandados = ids.Count;
-                    resultadoPrueba.Mensajes.Add("SoloPruebas activo pero ListaBlanca está vacía.");
-                    return resultadoPrueba;
-                }
-
-                foreach (var correoPrueba in whitelist)
-                {
-                    await _correo.EnviarCorreoDirectoAsync(
-                        correoPrueba,
-                        "[PRUEBA] " + asunto,
-                        html);
-                    resultadoPrueba.Enviados++;
-                }
-
-                resultadoPrueba.Mensajes.Add(
-                    $"SoloPruebas: evento dirigido a {ids.Count} usuario(s); copia enviada a {whitelist.Count} correo(s) de ListaBlanca.");
-
-                return resultadoPrueba;
-            }
-
+            // El transporte impone el destino único en TEST aunque SoloPruebas=false.
+            // PROD conserva los candados y utiliza únicamente destinatarios del evento.
             // Producción real: UsuarioID -> PersonaID -> Persona.Correo, BCC por lote.
             return await _correo.EnviarCursosAUsuariosAsync(
                 ids,
@@ -181,18 +137,10 @@ INNER JOIN dbo.Persona p
 WHERE ISNULL(u.Activo,1)=1
   AND p.Correo IS NOT NULL
   AND LTRIM(RTRIM(p.Correo))<>N''
-  AND
-  (
-      /* NSQ_NOTIFICACIONES_DEPARTAMENTO_ADMIN_CORREO_REAL_V12
-         Tambien incluye administradores activos con correo registrado. */
-      u.RolID=1
-      OR
-      (
-          ISNULL(d.Activo,1)=1
-          AND d.NombreDepartamento COLLATE Latin1_General_100_CI_AI
-              = @Departamento COLLATE Latin1_General_100_CI_AI
-      )
-  )
+  AND ISNULL(p.EsColaboradorActivo,0)=1
+  AND ISNULL(d.Activo,0)=1
+  AND d.NombreDepartamento COLLATE Latin1_General_100_CI_AI
+      = @Departamento COLLATE Latin1_General_100_CI_AI
 ORDER BY u.UsuarioID;
 """;
 
@@ -211,74 +159,22 @@ ORDER BY u.UsuarioID;
         return salida;
     }
 
-    private string? ConstruirUrlAbsoluta(string? urlDestino)
+    private static string? ConstruirUrlAbsoluta(string? urlDestino, ModoCorreoErp modo)
     {
-        if (string.IsNullOrWhiteSpace(urlDestino))
-            return null;
-
-        var destino = urlDestino.Trim();
-        var baseUrl = ResolverBaseUrlErp();
-
-        if (Uri.TryCreate(destino, UriKind.Absolute, out var absoluta)
-            && (absoluta.Scheme == Uri.UriSchemeHttp || absoluta.Scheme == Uri.UriSchemeHttps))
+        if(string.IsNullOrWhiteSpace(urlDestino)) return null;
+        var destino=urlDestino.Trim();
+        var baseUrl=modo==ModoCorreoErp.Test?PoliticaCorreoEntorno.BaseTest:PoliticaCorreoEntorno.BaseProd;
+        if(Uri.TryCreate(destino,UriKind.Absolute,out var absoluta) &&
+           (absoluta.Scheme==Uri.UriSchemeHttp || absoluta.Scheme==Uri.UriSchemeHttps))
         {
-            if (absoluta.IsLoopback
-                || absoluta.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
-                || absoluta.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase))
-            {
-                return baseUrl + absoluta.PathAndQuery + absoluta.Fragment;
-            }
-
-            return absoluta.ToString();
+            if(!absoluta.IsLoopback &&
+               !absoluta.Host.Equals("erpnsqt.nsgroup.com.mx",StringComparison.OrdinalIgnoreCase) &&
+               !absoluta.Host.Equals("erp.quell.nsgroup.com.mx",StringComparison.OrdinalIgnoreCase))
+                return null;
+            return baseUrl+absoluta.PathAndQuery+absoluta.Fragment;
         }
-
-        if (!destino.StartsWith('/') || destino.StartsWith("//", StringComparison.Ordinal))
-            return null;
-
-        return baseUrl + destino;
-    }
-
-    private string ResolverBaseUrlErp()
-    {
-        var configurada =
-            Environment.GetEnvironmentVariable("NSQ_ERP_BASE_URL")
-            ?? _configuration["CorreoNotificaciones:BaseUrlERP"];
-
-        if (!string.IsNullOrWhiteSpace(configurada)
-            && Uri.TryCreate(configurada.Trim(), UriKind.Absolute, out var uriConfigurada)
-            && (uriConfigurada.Scheme == Uri.UriSchemeHttps
-                || uriConfigurada.Scheme == Uri.UriSchemeHttp))
-        {
-            return configurada.Trim().TrimEnd('/');
-        }
-
-        var cs =
-            _configuration.GetConnectionString("DefaultConnection")
-            ?? string.Empty;
-
-        if (cs.Contains("ERP_PROD", StringComparison.OrdinalIgnoreCase))
-            return "https://erp.quell.nsgroup.com.mx";
-
-        if (cs.Contains("ERP_TEST", StringComparison.OrdinalIgnoreCase)
-            || cs.Contains("INTRANET_DEV_DB", StringComparison.OrdinalIgnoreCase))
-        {
-            return "https://erpnsqt.nsgroup.com.mx";
-        }
-
-        return _environment.IsProduction()
-            ? "https://erp.quell.nsgroup.com.mx"
-            : "https://erpnsqt.nsgroup.com.mx";
-    }
-
-    private string ResolverEntornoErp()
-    {
-        var baseUrl = ResolverBaseUrlErp();
-
-        return baseUrl.Contains(
-            "erpnsqt.nsgroup.com.mx",
-            StringComparison.OrdinalIgnoreCase)
-                ? "TEST"
-                : "PRODUCCION";
+        return destino.StartsWith('/') && !destino.StartsWith("//",StringComparison.Ordinal) &&
+               !destino.Contains('\\') ? baseUrl+destino : null;
     }
 
     private static string ResolverTextoBoton(string? codigoEvento)

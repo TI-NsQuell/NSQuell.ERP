@@ -22,9 +22,10 @@ public sealed class CorreoErpBackgroundQueue : ICorreoErpBackgroundQueue
 {
     private readonly string _cs;
     private readonly CorreoOpciones _opciones;
+    private readonly IHostEnvironment _ambiente;
     private readonly ILogger<CorreoErpBackgroundQueue> _logger;
-    public CorreoErpBackgroundQueue(IConfiguration config,IOptions<CorreoOpciones> opciones,ILogger<CorreoErpBackgroundQueue> logger)
-    {_cs=config.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Falta conexión SQL.");_opciones=opciones.Value;_logger=logger;}
+    public CorreoErpBackgroundQueue(IConfiguration config,IOptions<CorreoOpciones> opciones,ILogger<CorreoErpBackgroundQueue> logger,IHostEnvironment ambiente)
+    {_cs=config.GetConnectionString("DefaultConnection")??throw new InvalidOperationException("Falta conexión SQL.");_opciones=opciones.Value;_logger=logger;_ambiente=ambiente;}
     public bool TryEnqueue(CorreoErpTrabajo trabajo)=>EnqueueAsync(trabajo).GetAwaiter().GetResult();
     public async Task<bool> EnqueueAsync(CorreoErpTrabajo trabajo,CancellationToken ct=default)
     {
@@ -32,6 +33,8 @@ public sealed class CorreoErpBackgroundQueue : ICorreoErpBackgroundQueue
         {
             var ids=trabajo.UsuarioIds.Where(x=>x>0).Distinct().OrderBy(x=>x).ToArray();if(ids.Length==0)return false;
             await using var cn=new SqlConnection(_cs);await cn.OpenAsync(ct);
+            var modo=await PoliticaCorreoEntorno.LeerAsync(cn,_ambiente,ct);
+            if(modo==ModoCorreoErp.Bloqueado)return false;
             // Varios usuarios con el mismo correo reciben una sola copia. Usuarios sin correo quedan visibles en la cola.
             var destino=new List<int>();
             var idsJson=JsonSerializer.Serialize(ids);
@@ -47,12 +50,12 @@ WHERE u.Activo=1 GROUP BY COALESCE(NULLIF(LOWER(LTRIM(RTRIM(p.Correo))),N''),CON
             }
             if(destino.Count==0)return false;
             // El adaptador copia a ListaBlanca en pruebas. Una copia por evento, no una por cada usuario real.
-            if(_opciones.SoloPruebas)destino=destino.Take(1).ToList();
+            if(modo==ModoCorreoErp.Test)destino=destino.OrderBy(x=>x).Take(1).ToList();
             await using var tx=(SqlTransaction)await cn.BeginTransactionAsync(IsolationLevel.Serializable,ct);
             foreach(var id in destino)
             {
                 var payload=JsonSerializer.Serialize(trabajo with{UsuarioIds=new[]{id}});
-                var clave=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((trabajo.ClaveUnica??JsonSerializer.Serialize(trabajo with{UsuarioIds=Array.Empty<int>()}))+"|"+id+"|"+_opciones.SoloPruebas)));
+                var clave=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((trabajo.ClaveUnica??JsonSerializer.Serialize(trabajo with{UsuarioIds=Array.Empty<int>()}))+(modo==ModoCorreoErp.Test?"|TEST-TI":"|"+id+"|"+_opciones.SoloPruebas))));
                 await using var cmd=new SqlCommand("""
 IF NOT EXISTS(SELECT 1 FROM dbo.NSQ_CorreoSalida WITH(UPDLOCK,HOLDLOCK) WHERE Clave=@Clave)
  INSERT dbo.NSQ_CorreoSalida(Clave,UsuarioID,CodigoEvento,Departamento,Referencia,Contenido,Estado,Intentos,Creado,ProximoIntento)

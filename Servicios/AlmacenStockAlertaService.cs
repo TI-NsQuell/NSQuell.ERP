@@ -32,7 +32,7 @@ WHERE a.Activa=0 AND q.Estado IN(N'PENDIENTE',N'REINTENTO',N'BLOQUEADO') AND q.C
             {
                 var ids=new List<int>();
                 // Los destinatarios son exactamente los usuarios de Almacén de la notificación interna.
-                await using(var cmd=new SqlCommand("SELECT DISTINCT n.UsuarioId FROM dbo.Notificaciones n INNER JOIN dbo.Usuarios u ON u.UsuarioID=n.UsuarioId AND u.Activo=1 WHERE n.CodigoEvento=N'MP_STOCK_ALERTA_V1' AND n.IdOrigen=@ID;",cn))
+                await using(var cmd=new SqlCommand("SELECT DISTINCT n.UsuarioId FROM dbo.Notificaciones n INNER JOIN dbo.Usuarios u ON u.UsuarioID=n.UsuarioId AND u.Activo=1 INNER JOIN dbo.Departamentos d ON d.DepartamentoID=u.DepartamentoID AND d.Activo=1 WHERE d.NombreDepartamento COLLATE Latin1_General_100_CI_AI=N'Almacén' AND n.CodigoEvento=N'MP_STOCK_ALERTA_V1' AND n.IdOrigen=@ID;",cn))
                 {cmd.Parameters.Add("@ID",SqlDbType.Int).Value=a.ID;await using var rd=await cmd.ExecuteReaderAsync(ct);while(await rd.ReadAsync(ct))ids.Add(Convert.ToInt32(rd[0]));}
                 if(ids.Count==0){_logger.LogWarning("Alerta MP #{ID}: no hay usuarios activos de Almacén para avisar.",a.ID);continue;}
                 if(await _queue.EnqueueAsync(new CorreoErpTrabajo(ids,a.Titulo,a.Mensaje,a.Url,"MP_STOCK_ALERTA_V2","Almacén",true,"Revisar faltante",$"STOCK:{a.ID}"),ct))

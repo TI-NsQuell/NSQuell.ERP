@@ -1223,8 +1223,10 @@ END;
             // NSQ_SMTP_BACKGROUND_QUEUE_V1_0
             // La notificacion interna ya fue confirmada. El correo se encola
             // y la peticion HTTP no espera Connect/Auth/Send de SMTP.
+            var destinatariosCorreo=await ObtenerDestinatariosDepartamentoAsync(area,incluirAdministradores:false);
+            if(destinatariosCorreo.Count==0)return;
             var trabajoCorreo = new CorreoErpTrabajo(
-                destinatarios.ToArray(),
+                destinatariosCorreo.ToArray(),
                 titulo,
                 mensaje,
                 urlDestino,
@@ -1345,7 +1347,7 @@ END;
 
     private async Task<List<int>>
         ObtenerDestinatariosDepartamentoAsync(
-            string area)
+            string area, bool incluirAdministradores = true)
     {
         const string sql = """
 SELECT DISTINCT
@@ -1359,7 +1361,7 @@ WHERE ISNULL(u.Activo,1)=1
       /* NSQ_NOTIFICACIONES_DEPARTAMENTO_ADMIN_CORREO_REAL_V12
          El departamento recibe su evento y los administradores activos
          reciben todos los eventos departamentales. */
-      u.RolID=1
+      (u.RolID=1 AND @IncluirAdministradores=1)
       OR
       (
           ISNULL(d.Activo,1)=1
@@ -1386,6 +1388,7 @@ ORDER BY u.UsuarioID;
             SqlDbType.NVarChar,
             150).Value =
             area;
+        cmd.Parameters.Add("@IncluirAdministradores",SqlDbType.Bit).Value=incluirAdministradores;
 
         await using var rd =
             await cmd.ExecuteReaderAsync();

@@ -188,7 +188,8 @@ END;
 
         // NSQ_SMTP_BACKGROUND_QUEUE_V1_0
         // El evento ya hizo COMMIT. El SMTP queda fuera de la peticion HTTP.
-        if (insertadas > 0 && codigoEvento != "OF_CREADA")
+        if (insertadas > 0 && codigoEvento != "OF_CREADA" &&
+            !evento.TodosUsuariosActivos)
         {
             var trabajoCorreo = new CorreoErpTrabajo(
                 destinatarios.ToArray(),
