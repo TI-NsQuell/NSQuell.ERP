@@ -112,7 +112,7 @@ if (-not $config.ConnectionStrings.DefaultConnection) {throw 'Falta DefaultConne
 # que no admite todas las opciones del proveedor moderno.
 # Program.cs, NSQ_AA_DIAGNOSTICO=1: consulta identidad SQL y retorna
 # ANTES de registrar/iniciar el servidor web, workers o SMTP.
-$root=Split-Path -LiteralPath $path -Parent
+$root=[IO.Path]::GetDirectoryName($path)
 $dll=Join-Path $root 'ERP.NSQuell.dll'
 $runtime=Join-Path $root 'ERP.NSQuell.runtimeconfig.json'
 if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or
