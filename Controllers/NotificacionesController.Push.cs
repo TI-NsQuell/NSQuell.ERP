@@ -5,7 +5,7 @@ namespace ERP.NSQuell.Controllers;
 
 public partial class NotificacionesController
 {
-    private bool OrigenPushTest() => Request.IsHttps && Request.Host.Port is null or 443 &&
+    private bool OrigenPushTest() => Request.IsHttps && (Request.Host.Port is null or 443) &&
         Request.Host.Host.Equals(NsqPushService.HostTest,StringComparison.OrdinalIgnoreCase);
 
     private bool IdentidadPush(int? esperado,out int uid,out Guid sesion)
@@ -40,8 +40,8 @@ public partial class NotificacionesController
         if(!IdentidadPush(r.UsuarioEsperado,out var uid,out var sesion))return Unauthorized();
         await using var cn=await push.AbrirTestAsync(ct);
         if(cn==null)return StatusCode(503);
-        var activo=await push.EstadoAsync(cn,uid,sesion,r,ct);
-        return Json(new {activo=activo&&await push.PermitidoAsync(cn,uid,ct)});
+        var estado=await push.EstadoAsync(cn,uid,sesion,r,ct);
+        return Json(new {activo=estado.Activo&&await push.PermitidoAsync(cn,uid,ct),renovar=estado.Renovar});
     }
 
     [HttpPost("PushRegistrar")]

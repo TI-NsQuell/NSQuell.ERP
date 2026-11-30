@@ -26,6 +26,18 @@ public sealed class NsqPushWorker : BackgroundService
     private const string Vigente=@"d.RevocadoUtc IS NULL AND d.VenceUtc>SYSUTCDATETIME()
  AND "+NsqPushService.UsuarioPermitidoSql;
 
+    // Cache por audiencia y par VAPID; Apple desaconseja renovar el JWT
+    // en cada envío. El worker procesa secuencialmente.
+    private sealed class CacheVapid : IVapidTokenCache
+    {
+        private readonly Dictionary<string,(DateTimeOffset Vence,string Token)> _tokens=new();
+        public string Get(string audience) =>
+            _tokens.TryGetValue(audience,out var t) && t.Vence>DateTimeOffset.UtcNow.AddMinutes(1)
+                ? t.Token : null!;
+        public void Put(string audience,DateTimeOffset expiration,string token) =>
+            _tokens[audience]=(expiration,token);
+    }
+
     private sealed class Trabajo
     {
         public long EntregaID {get;set;}
@@ -57,6 +69,8 @@ public sealed class NsqPushWorker : BackgroundService
             AutoRetryAfter=false
         };
 
+        CacheVapid cache=new();
+        string publicKey="",privateKey="";
         while(!stoppingToken.IsCancellationRequested)
         {
             try
@@ -66,8 +80,13 @@ public sealed class NsqPushWorker : BackgroundService
                     await using var cn=await _push.AbrirTestAsync(stoppingToken);
                     if(cn!=null)
                     {
-                        using var auth=new VapidAuthentication(_push.PublicKey,_push.PrivateKey)
-                        {Subject="mailto:sistemas.gq@nsquell.com.mx"};
+                        if(publicKey!=_push.PublicKey||privateKey!=_push.PrivateKey)
+                        {
+                            publicKey=_push.PublicKey;privateKey=_push.PrivateKey;
+                            cache=new CacheVapid();
+                        }
+                        using var auth=new VapidAuthentication(publicKey,privateKey)
+                        {Subject="mailto:sistemas.gq@nsquell.com.mx",Expiration=43200,TokenCache=cache};
                         await EncolarAsync(cn,stoppingToken);
                         for(var i=0;i<10&&!stoppingToken.IsCancellationRequested;i++)
                         {

@@ -29,6 +29,8 @@
     const deviceKey = 'nsq.push.test.device.v1';
     const ownerKey = 'nsq.push.test.owner.v1';
     let pushMode = false, pushReady = false, config = null;
+    let pushReg = null, pushSub = null, renovar = false;
+    let permisoAnterior = null;
     let loading = hostTest;
     let lastSync = 0;
     const supportsPush = window.isSecureContext && 'Notification' in window &&
@@ -92,13 +94,17 @@
             opts.headers['RequestVerificationToken']=csrf;
             opts.body=JSON.stringify(body);
         }
-        const response=await fetch(path,opts);
-        if (response.redirected || response.status === 401) {
-            sessionValid=false;
-            throw new Error('La sesión terminó');
-        }
-        if(!response.ok)throw new Error('Web Push no disponible ('+response.status+')');
-        return response.json();
+        const abort=new AbortController();
+        const plazo=setTimeout(()=>abort.abort(),15000);
+        try {
+            const response=await fetch(path,{...opts,signal:abort.signal});
+            if (response.redirected || response.status === 401) {
+                sessionValid=false;
+                throw new Error('La sesión terminó');
+            }
+            if(!response.ok)throw new Error('Web Push no disponible ('+response.status+')');
+            return await response.json();
+        } finally {clearTimeout(plazo);}
     }
 
     function keyBytes(value) {
@@ -123,16 +129,18 @@
         const token=deviceToken(false);
         if(!token)return;
         const permitido=supportsPush&&Notification.permission==='granted';
+        permisoAnterior=permitido;
         const result=await pushRequest(panel.dataset.pushEstado,{token,usuarioEsperado:uid,permiso:permitido});
         pushReady=!!result.activo;
+        renovar=!!result.renovar;
         lastSync=Date.now();
         if(!config.habilitado||!permitido){pushReady=false;return;}
         // Renovar el vínculo de la MISMA cuenta ya autorizada. Una nueva
         // cuenta requiere consentimiento desde la interfaz.
         if(localStorage.getItem(ownerKey)===String(uid)) {
-            const reg=await worker();
-            const sub=await reg.pushManager.getSubscription();
-            if(sub) await registerPush(sub);
+            pushReg=await worker();
+            pushSub=await pushReg.pushManager.getSubscription();
+            if(pushSub && !renovar) await registerPush(pushSub);
             else pushReady=false;
         }
     }
@@ -144,7 +152,10 @@
             pushMode=!!config.habilitado;
             if(config.disponible&&config.usuarioId!==uid)throw new Error('Identidad no válida');
             if(config.disponible&&storageOk) await syncPush(true);
-            if(pushMode&&supportsPush&&storageOk) await worker();
+            if(pushMode&&supportsPush&&storageOk) {
+                pushReg=await worker();
+                pushSub=await pushReg.pushManager.getSubscription();
+            }
         } catch {
             // No crear un aviso duplicado local cuando el estado del piloto
             // remoto no se pudo determinar.
@@ -177,7 +188,7 @@
         // Una vez activo no hay botones de prueba ni de desactivación.
         enable.hidden = active || !sessionValid;
         enable.disabled = busy || !sessionValid;
-        enable.textContent = blocked ? 'Recuperar permiso' : 'Activar notificaciones';
+        enable.textContent = blocked ? 'Recuperar permiso' : pushMode && renovar && pushSub ? 'Renovar notificaciones' : 'Activar notificaciones';
         onboardingEnable.textContent = enable.textContent;
         onboardingEnable.disabled = busy || !sessionValid;
         onboardingLater.disabled = busy;
@@ -323,31 +334,42 @@
         render('Solicitando permiso…');
         let message = '';
         try {
-            // El diálogo nativo solo se solicita tras un gesto explícito.
-            const permission = Notification.permission === 'granted'
-                ? 'granted' : await Notification.requestPermission();
-            if (permission !== 'granted') {
-                onboarding.hidden = true;
-                return;
-            }
             if(pushMode) {
-                const reg=await worker();
-                let sub=await reg.pushManager.getSubscription();
-                if(sub) {
-                    const actual=sub.options.applicationServerKey;
-                    const esperado=keyBytes(config.publicKey);
-                    if(actual && (new Uint8Array(actual).length!==esperado.length ||
-                        new Uint8Array(actual).some((b,i)=>b!==esperado[i]))) {
-                        // Las claves de cada ambiente son independientes.
-                        // No reemplazar silenciosamente una suscripción ajena.
-                        throw new Error('La clave Push cambió; requiere revisión de TI');
-                    }
-                } else {
-                    sub=await reg.pushManager.subscribe({userVisibleOnly:true,
-                        applicationServerKey:keyBytes(config.publicKey)});
+                if(!pushReg) {
+                    pushReg=await worker();
+                    pushSub=await pushReg.pushManager.getSubscription();
+                    message='Servicio preparado. Pulsa Activar notificaciones nuevamente.';
+                    return;
                 }
-                await registerPush(sub);
-            } else await navigator.locks.request(lockName, async () => {
+                const esperado=keyBytes(config.publicKey);
+                const actual=pushSub?.options.applicationServerKey;
+                if(pushSub && (renovar || (actual &&
+                    (new Uint8Array(actual).length!==esperado.length ||
+                     new Uint8Array(actual).some((b,i)=>b!==esperado[i]))))) {
+                    // Descartar una suscripción caducada o de claves antiguas
+                    // solo tras el gesto explícito. La siguiente pulsación
+                    // llama subscribe directamente y conserva el permiso.
+                    if(!await pushSub.unsubscribe())throw new Error('No se pudo renovar la suscripción');
+                    pushSub=null;
+                    renovar=false;
+                    pushReady=false;
+                    message='Suscripción anterior retirada. Pulsa Activar notificaciones nuevamente.';
+                    return;
+                }
+                // En Safari iOS el gesto debe llegar directamente a subscribe.
+                // La preparación del registro ocurre antes, al cargar el ERP.
+                if(!pushSub) pushSub=await pushReg.pushManager.subscribe({
+                    userVisibleOnly:true,applicationServerKey:esperado});
+                await registerPush(pushSub);
+                renovar=false;
+            } else {
+                const permission = Notification.permission === 'granted'
+                    ? 'granted' : await Notification.requestPermission();
+                if (permission !== 'granted') {
+                    onboarding.hidden = true;
+                    return;
+                }
+                await navigator.locks.request(lockName, async () => {
                 if (!sessionValid || Notification.permission !== 'granted') return;
                 if (!read().enabled) {
                     const data = await feed(null);
@@ -358,7 +380,8 @@
                 } else {
                     await worker();
                 }
-            });
+                });
+            }
             if (isActive()) onboarding.hidden = true;
         } catch {
             message = sessionValid ? 'No se pudo activar. Comprueba el permiso y la conexión al ERP; puedes intentarlo otra vez desde la campana.' : '';
@@ -382,13 +405,15 @@
     });
     document.addEventListener('nsq:notificaciones:poll', () => {
         if (!busy) render('');
-        if(pushMode) comprobarPermiso(); else poll();
+        if(config?.disponible) comprobarPermiso();
+        if(!pushMode) poll();
     });
     async function comprobarPermiso() {
         if (busy || loading) return;
-        if(pushMode && config?.disponible) {
+        if(config?.disponible && storageOk) {
             busy=true;
-            try { await syncPush(Notification.permission!=='granted'); lastMessage=''; }
+            const permisoActual=supportsPush && Notification.permission==='granted';
+            try { await syncPush(permisoActual!==permisoAnterior); lastMessage=''; }
             catch { pushReady=false; lastMessage='No se pudo comprobar el vínculo Web Push.'; }
             finally {busy=false;}
         }

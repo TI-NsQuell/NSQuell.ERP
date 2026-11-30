@@ -119,7 +119,7 @@ SELECT CASE WHEN DB_NAME()=N'ERP_QUELL'
         public string Auth {get;set;}="";
     }
 
-    internal async Task<bool> EstadoAsync(SqlConnection cn,int uid,Guid sesion,Estado estado,CancellationToken ct)
+    internal async Task<(bool Activo,bool Renovar)> EstadoAsync(SqlConnection cn,int uid,Guid sesion,Estado estado,CancellationToken ct)
     {
         // El token aleatorio identifica el navegador; no permite leer ninguna
         // suscripción ni identidad ajena. Al cambiar cuenta se revoca el vínculo.
@@ -129,11 +129,16 @@ UPDATE dbo.NSQ_PushDispositivos SET RevocadoUtc=SYSUTCDATETIME()
 WHERE TokenHash=@Token AND RevocadoUtc IS NULL
  AND (UsuarioID<>@Uid OR Sesion<>@Sesion OR @Permiso=0);",
             new {Token=token,Uid=uid,Sesion=sesion,estado.Permiso},commandTimeout:5,cancellationToken:ct));
-        return await cn.ExecuteScalarAsync<int>(new CommandDefinition(@"
+        var estadoActual=await cn.ExecuteScalarAsync<int>(new CommandDefinition(@"
 SELECT CASE WHEN EXISTS(SELECT 1 FROM dbo.NSQ_PushDispositivos
  WHERE TokenHash=@Token AND UsuarioID=@Uid AND Sesion=@Sesion
- AND RevocadoUtc IS NULL AND VenceUtc>SYSUTCDATETIME()) THEN 1 ELSE 0 END;",
-            new {Token=token,Uid=uid,Sesion=sesion},commandTimeout:5,cancellationToken:ct))==1;
+ AND RevocadoUtc IS NULL AND VenceUtc>SYSUTCDATETIME()) THEN 1
+ WHEN EXISTS(SELECT 1 FROM dbo.NSQ_PushDispositivos d
+ JOIN dbo.NSQ_PushEntregas q ON q.DispositivoID=d.DispositivoID AND q.Version=d.Version
+ WHERE d.TokenHash=@Token AND d.UsuarioID=@Uid AND d.RevocadoUtc IS NOT NULL
+ AND q.UltimoCodigo IN(N'HTTP_404',N'HTTP_410')) THEN 2
+ ELSE 0 END;",new {Token=token,Uid=uid,Sesion=sesion},commandTimeout:5,cancellationToken:ct));
+        return (estadoActual==1,estadoActual==2);
     }
 
     internal async Task<bool> RegistrarAsync(SqlConnection cn,int uid,Guid sesion,Registro r,CancellationToken ct)
