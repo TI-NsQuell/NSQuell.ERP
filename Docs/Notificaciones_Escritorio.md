@@ -27,3 +27,7 @@
 ## Pendiente
 
 No se ha ejecutado la aplicación, ni se ha comprobado visualmente la notificación en Windows ni compilado C#. No instalar en producción antes de validar TEST. Para recibir nuevos avisos con el navegador cerrado y móvil, continuar con el diseño Web Push y VAPID separado por ambiente.
+
+
+## Actualización: Web Push en TEST
+Con el piloto configurado y autorizado, el mismo control de campana registra una suscripción remota y deshabilita el sondeo local de avisos para evitar duplicados. En localhost y otros ambientes sigue aplicando la implementación de escritorio descrita arriba. Ver Notificaciones_Moviles_WebPush_TEST.md para instalación y pruebas de segundo plano. No se ha habilitado PROD.

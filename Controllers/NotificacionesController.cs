@@ -8,7 +8,7 @@ namespace ERP.NSQuell.Controllers
 {
     [Authorize]
     [Route("[controller]")]
-    public class NotificacionesController : Controller
+    public partial class NotificacionesController : Controller
     {
         private const int RolAdministradorErp = 1;
         private const int MaxTamanioPagina = 100;

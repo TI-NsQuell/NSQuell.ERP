@@ -1,5 +1,4 @@
-/* NSQ: avisos del sistema operativo a partir de la campana ERP.
-   No es todavía Web Push remoto: requiere una página autenticada abierta.
+/* NSQ: Web Push para el piloto HTTPS de TEST; fallback local en otros orígenes.
    Sin información de clientes, partes, OF ni mensajes en localStorage/toasts. */
 (function () {
     'use strict';
@@ -23,6 +22,17 @@
     const ingreso = panel.dataset.ingreso || 'sesion-actual';
     const recovery = 'Abre los permisos del sitio desde el icono situado a la izquierda de la dirección del navegador, permite Notificaciones y vuelve al ERP. En el celular, revisa también los permisos de la aplicación o del navegador en Ajustes.';
     let lastMessage = '';
+    const hostTest = location.protocol === 'https:' && location.hostname === 'erpnsqt.nsgroup.com.mx';
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const instalado = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const deviceKey = 'nsq.push.test.device.v1';
+    const ownerKey = 'nsq.push.test.owner.v1';
+    let pushMode = false, pushReady = false, config = null;
+    let loading = hostTest;
+    let lastSync = 0;
+    const supportsPush = window.isSecureContext && 'Notification' in window &&
+        'serviceWorker' in navigator && 'PushManager' in window;
     let busy = false;
     let sessionValid = true;
     let workerPromise;
@@ -57,12 +67,106 @@
     }
 
     function isActive() {
+        if (pushMode) return supportsPush && sessionValid && Notification.permission === 'granted' && pushReady;
         return supported && sessionValid && Notification.permission === 'granted' && read().enabled;
+    }
+
+    function deviceToken(create) {
+        let token = localStorage.getItem(deviceKey);
+        if (!token && create) {
+            token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2,'0')).join('');
+            localStorage.setItem(deviceKey, token);
+        }
+        return token;
+    }
+
+    async function pushRequest(url, body) {
+        const path = new URL(url, location.href);
+        if (path.origin !== location.origin) throw new Error('Origen inválido');
+        const opts = { credentials:'same-origin', cache:'no-store', headers:{'Accept':'application/json'} };
+        if (body !== undefined) {
+            const csrf = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+            if (!csrf) throw new Error('Falta token de seguridad');
+            opts.method='POST';
+            opts.headers['Content-Type']='application/json';
+            opts.headers['RequestVerificationToken']=csrf;
+            opts.body=JSON.stringify(body);
+        }
+        const response=await fetch(path,opts);
+        if (response.redirected || response.status === 401) {
+            sessionValid=false;
+            throw new Error('La sesión terminó');
+        }
+        if(!response.ok)throw new Error('Web Push no disponible ('+response.status+')');
+        return response.json();
+    }
+
+    function keyBytes(value) {
+        const padded=value.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-value.length%4)%4);
+        return Uint8Array.from(atob(padded),c=>c.charCodeAt(0));
+    }
+
+    async function registerPush(sub) {
+        const data=sub.toJSON();
+        if(!data.endpoint||!data.keys?.p256dh||!data.keys?.auth)throw new Error('Suscripción incompleta');
+        const result=await pushRequest(panel.dataset.pushRegistro,{token:deviceToken(true),
+            usuarioEsperado:uid,endpoint:data.endpoint,p256dh:data.keys.p256dh,auth:data.keys.auth});
+        if(!result.activo)throw new Error('Registro no confirmado');
+        localStorage.setItem(ownerKey,String(uid));
+        pushReady=true;
+        lastSync=Date.now();
+    }
+
+    async function syncPush(force) {
+        if(!hostTest||!config?.disponible||!storageOk||!sessionValid)return;
+        if(!force && Date.now()-lastSync<300000)return;
+        const token=deviceToken(false);
+        if(!token)return;
+        const permitido=supportsPush&&Notification.permission==='granted';
+        const result=await pushRequest(panel.dataset.pushEstado,{token,usuarioEsperado:uid,permiso:permitido});
+        pushReady=!!result.activo;
+        lastSync=Date.now();
+        if(!config.habilitado||!permitido){pushReady=false;return;}
+        // Renovar el vínculo de la MISMA cuenta ya autorizada. Una nueva
+        // cuenta requiere consentimiento desde la interfaz.
+        if(localStorage.getItem(ownerKey)===String(uid)) {
+            const reg=await worker();
+            const sub=await reg.pushManager.getSubscription();
+            if(sub) await registerPush(sub);
+            else pushReady=false;
+        }
+    }
+
+    async function initPush() {
+        if(!hostTest){loading=false;return;}
+        try {
+            config=await pushRequest(panel.dataset.pushConfig);
+            pushMode=!!config.habilitado;
+            if(config.disponible&&config.usuarioId!==uid)throw new Error('Identidad no válida');
+            if(config.disponible&&storageOk) await syncPush(true);
+            if(pushMode&&supportsPush&&storageOk) await worker();
+        } catch {
+            // No crear un aviso duplicado local cuando el estado del piloto
+            // remoto no se pudo determinar.
+            pushMode=true;
+            lastMessage='No se pudo comprobar Web Push. Revisa la sesión y vuelve a entrar.';
+        } finally { loading=false; }
     }
 
     function render(message) {
         if (message !== undefined) lastMessage = message;
-        if (!supported) {
+        if (loading) {
+            status.textContent='Comprobando disponibilidad de notificaciones…';
+            enable.disabled=true;
+            return;
+        }
+        if (pushMode && ios && !instalado) {
+            status.textContent='En iPhone: abre Compartir, selecciona Añadir a pantalla de inicio y vuelve a entrar desde el icono de NS Quell.';
+            enable.hidden=true;
+            onboarding.hidden=true;
+            return;
+        }
+        if (pushMode ? (!supportsPush || !storageOk) : !supported) {
             status.textContent = 'Avisos del sistema no disponibles en este navegador o contexto. La campana sigue funcionando.';
             enable.hidden = true;
             onboarding.hidden = true;
@@ -84,7 +188,9 @@
             : blocked
                 ? 'Permiso bloqueado por el navegador. ' + recovery
                 : active
-                    ? 'Notificaciones activas en este dispositivo mientras el ERP esté abierto.'
+                    ? (pushMode
+                        ? 'Notificaciones en segundo plano activas. Puedes cerrar el ERP o bloquear la pantalla; conserva el permiso del dispositivo.'
+                        : 'Notificaciones activas en este dispositivo mientras el ERP esté abierto.')
                     : 'Activa las notificaciones para recibir tus nuevos avisos y pendientes.';
         status.textContent = lastMessage || texto;
         onboardingMessage.textContent = lastMessage || texto;
@@ -95,7 +201,7 @@
     }
 
     function solicitarAlIngreso() {
-        if (!supported || !sessionValid || isActive()) return;
+        if (loading || (pushMode ? (!supportsPush || !storageOk || !config?.habilitado || (ios && !instalado)) : !supported) || !sessionValid || isActive()) return;
         try {
             if (localStorage.getItem(promptKey) === ingreso) return;
             recordarSolicitud();
@@ -173,7 +279,7 @@
     }
 
     async function poll() {
-        if (!supported || busy || !sessionValid ||
+        if (loading || pushMode || !supported || busy || !sessionValid ||
             Notification.permission !== 'granted' || !read().enabled) return;
         busy = true;
         try {
@@ -203,7 +309,7 @@
     }
 
     async function activar() {
-        if (!supported || busy || !sessionValid || isActive()) return;
+        if (loading || (pushMode ? (!supportsPush || !storageOk || !config?.habilitado) : !supported) || busy || !sessionValid || isActive()) return;
         recordarSolicitud();
         if (Notification.permission === 'denied') {
             // La API no permite volver a solicitar un permiso bloqueado.
@@ -224,7 +330,24 @@
                 onboarding.hidden = true;
                 return;
             }
-            await navigator.locks.request(lockName, async () => {
+            if(pushMode) {
+                const reg=await worker();
+                let sub=await reg.pushManager.getSubscription();
+                if(sub) {
+                    const actual=sub.options.applicationServerKey;
+                    const esperado=keyBytes(config.publicKey);
+                    if(actual && (new Uint8Array(actual).length!==esperado.length ||
+                        new Uint8Array(actual).some((b,i)=>b!==esperado[i]))) {
+                        // Las claves de cada ambiente son independientes.
+                        // No reemplazar silenciosamente una suscripción ajena.
+                        throw new Error('La clave Push cambió; requiere revisión de TI');
+                    }
+                } else {
+                    sub=await reg.pushManager.subscribe({userVisibleOnly:true,
+                        applicationServerKey:keyBytes(config.publicKey)});
+                }
+                await registerPush(sub);
+            } else await navigator.locks.request(lockName, async () => {
                 if (!sessionValid || Notification.permission !== 'granted') return;
                 if (!read().enabled) {
                     const data = await feed(null);
@@ -259,11 +382,17 @@
     });
     document.addEventListener('nsq:notificaciones:poll', () => {
         if (!busy) render('');
-        poll();
+        if(pushMode) comprobarPermiso(); else poll();
     });
-    function comprobarPermiso() {
-        if (busy) return;
-        render('');
+    async function comprobarPermiso() {
+        if (busy || loading) return;
+        if(pushMode && config?.disponible) {
+            busy=true;
+            try { await syncPush(Notification.permission!=='granted'); lastMessage=''; }
+            catch { pushReady=false; lastMessage='No se pudo comprobar el vínculo Web Push.'; }
+            finally {busy=false;}
+        }
+        render();
         poll();
     }
     window.addEventListener('focus', comprobarPermiso);
@@ -272,7 +401,7 @@
     });
     // Al regresar de Ajustes, reflejar tanto una concesión como una revocación.
     // No generar prompts nativos ni activar una cuenta nueva sin su gesto.
-    if (supported && navigator.permissions?.query) {
+    if ((supported || supportsPush) && navigator.permissions?.query) {
         navigator.permissions.query({ name: 'notifications' })
             .then(permission => permission.addEventListener('change', comprobarPermiso))
             .catch(() => {});
@@ -286,6 +415,9 @@
             window.Notificaciones.abrir(false);
     }
     render();
-    solicitarAlIngreso();
-    poll();
+    initPush().then(() => {
+        render();
+        solicitarAlIngreso();
+        poll();
+    });
 })();

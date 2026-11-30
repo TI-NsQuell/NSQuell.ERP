@@ -199,6 +199,8 @@ SELECT @@ROWCOUNT;";
 
     private async Task<IActionResult> CompletarLogin(UsuarioModel usuario)
     {
+        await HttpContext.RequestServices.GetRequiredService<ERP.NSQuell.Servicios.NsqPushService>()
+            .RevocarSesionAsync(HttpContext.Session.GetString("NSQ_AvisosIngreso"));
         if (await DebeRedirigirCambioPasswordAsync(usuario.UsuarioID))
         {
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
@@ -453,6 +455,8 @@ SELECT @@ROWCOUNT;";
             // Nunca romper el flujo de logout por bitácora.
         }
 
+        await HttpContext.RequestServices.GetRequiredService<ERP.NSQuell.Servicios.NsqPushService>()
+            .RevocarSesionAsync(HttpContext.Session.GetString("NSQ_AvisosIngreso"));
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         HttpContext.Session.Clear();
 

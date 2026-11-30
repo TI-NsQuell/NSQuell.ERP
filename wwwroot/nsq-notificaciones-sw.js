@@ -1,5 +1,5 @@
 /* Registro dedicado a avisos del ERP.
-   No intercepta fetch, no cachea páginas o credenciales y no suscribe a Push.
+   No intercepta fetch ni almacena páginas o credenciales.
    Alcance explícito /Notificaciones/; no controla el portal de proveedores. */
 'use strict';
 self.addEventListener('install', event => event.waitUntil(self.skipWaiting()));
@@ -23,5 +23,23 @@ self.addEventListener('notificationclick', event => {
             } catch { }
         }
         await self.clients.openWindow(url.href);
+    })());
+});
+
+self.addEventListener('push', event => {
+    event.waitUntil((async function () {
+        let id = null;
+        try {
+            const data = event.data?.json();
+            if (Number.isSafeInteger(data?.id) && data.id > 0) id = data.id;
+        } catch { }
+        await self.registration.showNotification('NS Quell ERP', {
+            body: 'Tienes una nueva notificación pendiente. Abre el ERP para consultarla.',
+            icon: new URL('../Imagenes/logo-quell.png', self.registration.scope).href,
+            tag: id === null ? 'nsq-erp-push' : 'nsq-erp-' + id,
+            renotify: false,
+            lang: 'es-MX',
+            data: { type: 'nsq-erp' }
+        });
     })());
 });

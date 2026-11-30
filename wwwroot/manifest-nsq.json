@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "NS Quell ERP",
+  "short_name": "NS Quell",
+  "lang": "es-MX",
+  "start_url": "./Menu/Index",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#12345a",
+  "icons": [
+    {
+      "src": "./Imagenes/logo-quell.png",
+      "sizes": "4500x4500",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

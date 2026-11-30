@@ -128,6 +128,9 @@ builder.Services.AddSingleton<ISftpStorage, SftpStorage>();
 
 // Registrar el servicio de notificacionesa
 builder.Services.AddScoped<ServicioNotificaciones>();
+builder.Services.AddDataProtection();
+builder.Services.AddSingleton<NsqPushService>();
+builder.Services.AddHostedService<NsqPushWorker>();
 
 // NSQ_NOTIFICACIONES_CORREO_V10
 builder.Services.AddScoped<NotificacionCorreoErpService>();

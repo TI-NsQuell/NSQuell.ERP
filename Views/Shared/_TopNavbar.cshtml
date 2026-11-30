@@ -945,6 +945,9 @@
                                  data-empresa="@escritorioEmpresa"
                                  data-ingreso="@(Context.Session.GetString("NSQ_AvisosIngreso") ?? "sesion-actual")"
                                  data-api="@Url.Content("~/Notificaciones/Escritorio")"
+                                 data-push-config="@Url.Content("~/Notificaciones/PushConfig")"
+                                 data-push-estado="@Url.Content("~/Notificaciones/PushEstado")"
+                                 data-push-registro="@Url.Content("~/Notificaciones/PushRegistrar")"
                                  data-worker="@Url.Content("~/nsq-notificaciones-sw.js")"
                                  data-scope="@Url.Content("~/Notificaciones/")"
                                  data-icon="@Url.Content("~/Imagenes/logo-quell.png")"
@@ -1006,7 +1009,7 @@
             <span id="nsqNotifOnboardingTitle">Activa tus notificaciones</span>
         </div>
         <p id="nsqNotifOnboardingMessage" role="status" aria-live="polite">
-            Recibe los avisos y pendientes que requieren tu atención, mientras el ERP esté abierto.
+            Recibe los avisos y pendientes que requieren tu atención en este dispositivo.
         </p>
         <div class="nsq-notif-onboarding-actions">
             <button id="nsqNotifOnboardingEnable" type="button" class="nsq-notif-primary">Activar notificaciones</button>
