@@ -108,7 +108,7 @@ SELECT
                 await using var txSinCambios=(SqlTransaction)await cn.BeginTransactionAsync(IsolationLevel.Serializable);
                 try
                 {
-                    var syncUsuarios=await SincronizarUsuariosPolivalenciaV10Async(personas,cn,txSinCambios);
+                    var syncUsuarios=await SincronizarUsuariosPolivalenciaV10Async(personas,cn,txSinCambios,_hashContrasenas);
 
                     const string sinCambios = @"
 INSERT dbo.RRHH_PolivalenciaImportaciones
@@ -159,7 +159,7 @@ VALUES
             await using var tx=(SqlTransaction)await cn.BeginTransactionAsync(IsolationLevel.Serializable);
             try
             {
-                var syncUsuarios=await SincronizarUsuariosPolivalenciaV10Async(personas,cn,tx);
+                var syncUsuarios=await SincronizarUsuariosPolivalenciaV10Async(personas,cn,tx,_hashContrasenas);
                 const string off=@"UPDATE dbo.RRHH_PolivalenciaCompetencias SET Activo=0,FechaModificacion=SYSDATETIME(),ActualizadoPor=@Por WHERE Activo=1;";await using(var cmd=new SqlCommand(off,cn,tx)){cmd.Parameters.Add("@Por",SqlDbType.NVarChar,120).Value=$"WEB_POLIVALENCIA_U{usuario}";await cmd.ExecuteNonQueryAsync();}
                 const string ins=@"INSERT dbo.RRHH_PolivalenciaCompetencias(PersonalID,ParteID,ClaveMatriz,EncabezadoMatriz,NumeroControl,PuestoMatriz,Nivel,FuenteDocumento,VersionDocumento,Mes,Anio,FechaVigencia,Activo,FechaRegistro,RegistradoPor) VALUES(@Personal,@Parte,@Clave,@Encabezado,@Control,@Puesto,@Nivel,@Fuente,@Version,@Mes,@Anio,@Vigencia,1,SYSDATETIME(),@Por);";
                 foreach(var c in comps){await using var cmd=new SqlCommand(ins,cn,tx);cmd.Parameters.Add("@Personal",SqlDbType.Int).Value=c.PersonaID;cmd.Parameters.Add("@Parte",SqlDbType.Int).Value=c.ParteID;cmd.Parameters.Add("@Clave",SqlDbType.NVarChar,10).Value=c.Clave;cmd.Parameters.Add("@Encabezado",SqlDbType.NVarChar,500).Value=c.Encabezado[..Math.Min(500,c.Encabezado.Length)];cmd.Parameters.Add("@Control",SqlDbType.NVarChar,30).Value=c.Control;cmd.Parameters.Add("@Puesto",SqlDbType.NVarChar,100).Value=c.Puesto[..Math.Min(100,c.Puesto.Length)];cmd.Parameters.Add("@Nivel",SqlDbType.TinyInt).Value=c.Nivel;cmd.Parameters.Add("@Fuente",SqlDbType.NVarChar,50).Value=fuente;cmd.Parameters.Add("@Version",SqlDbType.NVarChar,20).Value=version;cmd.Parameters.Add("@Mes",SqlDbType.NVarChar,20).Value=mes[..Math.Min(20,mes.Length)];cmd.Parameters.Add("@Anio",SqlDbType.SmallInt).Value=anio;cmd.Parameters.Add("@Vigencia",SqlDbType.Date).Value=new DateTime(anio,MesNumero(mes),1);cmd.Parameters.Add("@Por",SqlDbType.NVarChar,120).Value=$"WEB_POLIVALENCIA_U{usuario}";await cmd.ExecuteNonQueryAsync();}

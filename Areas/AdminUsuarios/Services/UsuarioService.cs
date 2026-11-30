@@ -12,10 +12,12 @@ namespace ERP.NSQuell.Areas.AdminUsuarios.Services
     public class UsuarioService : IUsuarioService
     {
         private readonly ApplicationDbContext _context;
+        private readonly bool _hashContrasenas;
 
-        public UsuarioService(ApplicationDbContext context)
+        public UsuarioService(ApplicationDbContext context, Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
             _context = context;
+            _hashContrasenas = ERP.NSQuell.Seguridad.PasswordSegura.Habilitado(configuration);
         }
 
         public async Task<IEnumerable<V_InformacionUsuarioCompleta>> ObtenerTodosAsync(
@@ -171,7 +173,7 @@ namespace ERP.NSQuell.Areas.AdminUsuarios.Services
 
         public async Task RegistrarAsync(UsuarioRegistroDTO nuevoUsuario)
         {
-            var passwordDirecta = nuevoUsuario.Password;
+            var passwordParaGuardar = ERP.NSQuell.Seguridad.PasswordSegura.ParaGuardar(nuevoUsuario.Password, _hashContrasenas);
 
             var subMenusTable = new DataTable();
             subMenusTable.Columns.Add("ID", typeof(int));
@@ -198,7 +200,7 @@ namespace ERP.NSQuell.Areas.AdminUsuarios.Services
                 new SqlParameter("@ApellidoPaterno", nuevoUsuario.ApellidoPaterno),
                 new SqlParameter("@Correo", string.IsNullOrWhiteSpace(nuevoUsuario.Correo) ? DBNull.Value : nuevoUsuario.Correo.Trim()),
                 new SqlParameter("@Username", nuevoUsuario.Username),
-                new SqlParameter("@ContrasenaHash", passwordDirecta),
+                new SqlParameter("@ContrasenaHash", SqlDbType.NVarChar, 250) { Value = passwordParaGuardar },
                 new SqlParameter("@RolID", nuevoUsuario.RolID),
                 new SqlParameter("@ApellidoMaterno", (object?)nuevoUsuario.ApellidoMaterno ?? DBNull.Value),
                 new SqlParameter("@Telefono", (object?)nuevoUsuario.Telefono ?? DBNull.Value),

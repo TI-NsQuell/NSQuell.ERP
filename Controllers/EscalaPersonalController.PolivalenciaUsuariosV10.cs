@@ -150,7 +150,8 @@ public partial class EscalaPersonalController
     private static async Task<PoliUsuarioSyncV10> SincronizarUsuariosPolivalenciaV10Async(
         IReadOnlyCollection<PoliPersonaV7> personasActuales,
         SqlConnection cn,
-        SqlTransaction tx)
+        SqlTransaction tx,
+        bool hashContrasenas)
     {
         if (personasActuales == null || personasActuales.Count == 0)
             throw new InvalidOperationException("No hay operadores/auxiliares de Produccion para sincronizar.");
@@ -393,7 +394,7 @@ VALUES
                 await using var cmd = new SqlCommand(insertSql, cn, tx);
                 cmd.Parameters.Add("@PersonaID", SqlDbType.Int).Value = id;
                 cmd.Parameters.Add("@Username", SqlDbType.NVarChar, 100).Value = username;
-                cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = passwordTemporal;
+                cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = ERP.NSQuell.Seguridad.PasswordSegura.ParaGuardar(passwordTemporal, hashContrasenas);
                 cmd.Parameters.Add("@DepartamentoID", SqlDbType.Int).Value = departamentoProduccionId;
                 await cmd.ExecuteNonQueryAsync();
 

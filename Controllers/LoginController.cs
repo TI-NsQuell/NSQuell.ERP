@@ -8,6 +8,7 @@ using Microsoft.Extensions.Configuration;
 using Newtonsoft.Json;
 using ERP.NSQuell.Models;
 using ERP.NSQuell.Servicios;
+using ERP.NSQuell.Seguridad;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -19,6 +20,7 @@ using System.Threading.Tasks;
 public class LoginController : Controller
 {
     private readonly string _connectionString;
+    private readonly bool _hashContrasenas;
     private readonly BitacoraService _bitacoraService;
     private readonly ServicioNotificaciones _servicioNotificaciones;
 
@@ -28,6 +30,7 @@ public class LoginController : Controller
         ServicioNotificaciones servicioNotificaciones)
     {
         _connectionString = configuration.GetConnectionString("DefaultConnection");
+        _hashContrasenas = PasswordSegura.Habilitado(configuration);
         _bitacoraService = bitacora;
         _servicioNotificaciones = servicioNotificaciones;
     }
@@ -72,7 +75,9 @@ public class LoginController : Controller
         var direccionIp = HttpContext.Items["DireccionIp"]?.ToString();
         var agenteUsuario = HttpContext.Items["AgenteUsuario"]?.ToString();
 
-        if (usuario == null || usuario.Password != model.Password)
+        if (usuario == null || !PasswordSegura.Verificar(usuario.Password, model.Password)
+            || (_hashContrasenas && !PasswordSegura.EsHash(usuario.Password)
+                && !await MigrarPasswordAnteriorAsync(usuario, model.Password)))
         {
             try
             {
@@ -102,6 +107,32 @@ public class LoginController : Controller
         return await CompletarLogin(usuario);
     }
 
+
+    // No sobrescribir un restablecimiento concurrente ni modificar la caducidad.
+    private async Task<bool> MigrarPasswordAnteriorAsync(UsuarioModel usuario, string password)
+    {
+        var hash = PasswordSegura.CrearHash(password);
+        using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        const string sql = @"
+UPDATE dbo.Usuarios
+SET Contrasena = @Hash
+WHERE UsuarioID = @UsuarioID AND Activo = 1
+  AND DATALENGTH(Contrasena) = DATALENGTH(@Anterior)
+  AND CONVERT(varbinary(max), Contrasena) = CONVERT(varbinary(max), @Anterior);
+SELECT @@ROWCOUNT;";
+        using var command = new SqlCommand(sql, connection);
+        command.Parameters.Add("@Hash", SqlDbType.NVarChar, 250).Value = hash;
+        command.Parameters.Add("@Anterior", SqlDbType.NVarChar, 250).Value = usuario.Password;
+        command.Parameters.Add("@UsuarioID", SqlDbType.Int).Value = usuario.UsuarioID;
+        var filas = Convert.ToInt32(await command.ExecuteScalarAsync());
+        if (filas == 1)
+            return true;
+
+        var actual = await ObtenerUsuarioActivoPorIdAsync(usuario.UsuarioID);
+        return actual != null && PasswordSegura.EsHash(actual.Password)
+            && PasswordSegura.Verificar(actual.Password, password);
+    }
 
     private async Task<bool> DebeRedirigirCambioPasswordAsync(int usuarioId)
     {
@@ -1008,7 +1039,7 @@ public class LoginController : Controller
 
             using (var command = new SqlCommand(actualizarUsuario, connection, transaction))
             {
-                command.Parameters.AddWithValue("@NuevaPassword", nuevaPassword);
+                command.Parameters.Add("@NuevaPassword", SqlDbType.NVarChar, 250).Value = PasswordSegura.ParaGuardar(nuevaPassword, _hashContrasenas);
                 command.Parameters.AddWithValue("@UsuarioID", usuarioId);
 
                 filasUsuario = await command.ExecuteNonQueryAsync();
@@ -1026,7 +1057,9 @@ public class LoginController : Controller
                     FechaUso = SYSDATETIME()
                 WHERE PasswordRecoveryCodeID = @PasswordRecoveryCodeID
                   AND UsuarioID = @UsuarioID
-                  AND Usado = 0;";
+                  AND Usado = 0
+                  AND Bloqueado = 0
+                  AND FechaExpiracion > SYSDATETIME();";
 
             int filasCodigo;
 

@@ -204,7 +204,7 @@ WHERE UsuarioID=@UsuarioID;";
 
                     await using var cmd = new SqlCommand(sqlUpdateUsuario, cn, tx);
                     cmd.Parameters.Add("@Username", SqlDbType.NVarChar, 100).Value = username;
-                    cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = passwordTemporal;
+                    cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = ERP.NSQuell.Seguridad.PasswordSegura.ParaGuardar(passwordTemporal, _hashContrasenas);
                     cmd.Parameters.Add("@RolID", SqlDbType.Int).Value = rolOperadorId;
                     cmd.Parameters.Add("@DepartamentoID", SqlDbType.Int).Value = departamentoProduccionId;
                     cmd.Parameters.Add("@UsuarioID", SqlDbType.Int).Value = usuario.UsuarioID.Value;
@@ -240,7 +240,7 @@ VALUES
                     await using var cmd = new SqlCommand(sqlInsertUsuario, cn, tx);
                     cmd.Parameters.Add("@PersonaID", SqlDbType.Int).Value = personaId.Value;
                     cmd.Parameters.Add("@Username", SqlDbType.NVarChar, 100).Value = username;
-                    cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = passwordTemporal;
+                    cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = ERP.NSQuell.Seguridad.PasswordSegura.ParaGuardar(passwordTemporal, _hashContrasenas);
                     cmd.Parameters.Add("@RolID", SqlDbType.Int).Value = rolOperadorId;
                     cmd.Parameters.Add("@DepartamentoID", SqlDbType.Int).Value = departamentoProduccionId;
                     await cmd.ExecuteNonQueryAsync();
@@ -445,7 +445,7 @@ WHERE UsuarioID=@UsuarioID;";
 
                 await using (var cmd = new SqlCommand(sql, cn, tx))
                 {
-                    cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = password;
+                    cmd.Parameters.Add("@Password", SqlDbType.NVarChar, 250).Value = ERP.NSQuell.Seguridad.PasswordSegura.ParaGuardar(password, _hashContrasenas);
                     cmd.Parameters.Add("@UsuarioID", SqlDbType.Int).Value = usuarioID.Value;
                     await cmd.ExecuteNonQueryAsync();
                 }

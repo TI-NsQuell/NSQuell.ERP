@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using ERP.NSQuell.Models.ModelUsuarios;
+using ERP.NSQuell.Seguridad;
 using System;
 using Microsoft.Data.SqlClient;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ namespace ERP.NSQuell.Controllers
     public class CuentaPasswordController : Controller
     {
         private readonly string _connectionString;
+        private readonly bool _hashContrasenas;
 
         private const string SessionUsuarioPendienteCambioPasswordID = "UsuarioPendienteCambioPasswordID";
         private const string SessionUsuarioCambioPasswordID = "UsuarioCambioPasswordID";
@@ -19,6 +21,7 @@ namespace ERP.NSQuell.Controllers
         public CuentaPasswordController(IConfiguration configuration)
         {
             _connectionString = configuration.GetConnectionString("DefaultConnection");
+            _hashContrasenas = PasswordSegura.Habilitado(configuration);
         }
 
         [HttpGet]
@@ -73,13 +76,13 @@ namespace ERP.NSQuell.Controllers
                 return RedirectToAction("Login", "Login");
             }
 
-            if (string.Equals(passwordActual, viewModel.NuevaPassword, StringComparison.Ordinal))
+            if (PasswordSegura.Verificar(passwordActual, viewModel.NuevaPassword))
             {
                 ModelState.AddModelError(nameof(viewModel.NuevaPassword), "La nueva contraseña debe ser diferente a la contraseña temporal.");
                 return View(viewModel);
             }
 
-            await ActualizarPasswordInicialAsync(viewModel.UsuarioID, viewModel.NuevaPassword);
+            await ActualizarPasswordInicialAsync(viewModel.UsuarioID, viewModel.NuevaPassword, passwordActual);
 
             HttpContext.Session.Clear();
 
@@ -166,7 +169,7 @@ namespace ERP.NSQuell.Controllers
                 : Convert.ToString(result);
         }
 
-        private async Task ActualizarPasswordInicialAsync(int usuarioId, string nuevaPassword)
+        private async Task ActualizarPasswordInicialAsync(int usuarioId, string nuevaPassword, string passwordActual)
         {
             using var connection = new SqlConnection(_connectionString);
             await connection.OpenAsync();
@@ -181,7 +184,7 @@ namespace ERP.NSQuell.Controllers
 
             using var command = new SqlCommand(sql, connection);
             command.Parameters.AddWithValue("@UsuarioID", usuarioId);
-            command.Parameters.AddWithValue("@NuevaPassword", nuevaPassword);
+            command.Parameters.Add("@NuevaPassword", System.Data.SqlDbType.NVarChar, 250).Value = PasswordSegura.ParaGuardar(nuevaPassword, _hashContrasenas || PasswordSegura.EsHash(passwordActual));
 
             await command.ExecuteNonQueryAsync();
         }

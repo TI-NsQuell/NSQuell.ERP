@@ -20,9 +20,11 @@ namespace ERP.NSQuell.Controllers
     public partial class EscalaPersonalController : Controller
     {
         private readonly string _connectionString;
+        private readonly bool _hashContrasenas;
 
         public EscalaPersonalController(IConfiguration configuration)
         {
+            _hashContrasenas = ERP.NSQuell.Seguridad.PasswordSegura.Habilitado(configuration);
             _connectionString =
                 configuration.GetConnectionString("DefaultConnection")
                 ?? throw new InvalidOperationException(

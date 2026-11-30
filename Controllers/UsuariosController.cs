@@ -21,15 +21,18 @@ namespace ERP.NSQuell.Controllers
         private readonly IUsuarioService _usuarioService;
         private readonly ApplicationDbContext _context;
         private readonly ServicioNotificaciones _servicioNotificaciones;
+        private readonly bool _hashContrasenas;
 
         public UsuariosController(
             IUsuarioService usuarioService,
             ApplicationDbContext context,
-            ServicioNotificaciones servicioNotificaciones)
+            ServicioNotificaciones servicioNotificaciones,
+            Microsoft.Extensions.Configuration.IConfiguration configuration)
         {
             _usuarioService = usuarioService;
             _context = context;
             _servicioNotificaciones = servicioNotificaciones;
+            _hashContrasenas = PasswordSegura.Habilitado(configuration);
         }
 
 
@@ -121,7 +124,7 @@ namespace ERP.NSQuell.Controllers
         }
 
         // POST: /Usuarios/EnviarAccesosPorCorreo
-        // La vista solo envía el UsuarioID. La contraseña se lee en servidor desde dbo.Usuarios.Contrasena.
+        // Recordatorio de usuario: no se recupera ni se reenvía una contraseña almacenada.
         [HttpPost]
         [ValidateAntiForgeryToken]
         [AutorizarAccion("Ver Usuarios", "Ver")]
@@ -203,18 +206,6 @@ namespace ERP.NSQuell.Controllers
                 });
             }
 
-            var contrasena = await ObtenerContrasenaUsuarioAsync(usuario.UsuarioID);
-
-            if (string.IsNullOrWhiteSpace(contrasena))
-            {
-                Response.StatusCode = 400;
-                return Json(new
-                {
-                    ok = false,
-                    message = "El usuario no tiene contraseña registrada en dbo.Usuarios.Contrasena."
-                });
-            }
-
             var nombreCompleto = string.Join(" ", new[]
             {
                 persona?.Nombre,
@@ -232,7 +223,7 @@ namespace ERP.NSQuell.Controllers
                 correo,
                 nombreCompleto,
                 usuario.Username,
-                contrasena
+                null
             );
 
             if (!resultadoEnvio.Ok)
@@ -245,12 +236,10 @@ namespace ERP.NSQuell.Controllers
                 });
             }
 
-            await MarcarCambioPasswordObligatorioAsync(usuario.UsuarioID);
-
             return Json(new
             {
                 ok = true,
-                message = resultadoEnvio.Mensaje + " Se marcó al usuario para cambio obligatorio de contraseña en su próximo inicio de sesión."
+                message = resultadoEnvio.Mensaje + " No se modificó la contraseña del usuario."
             });
         }
 
@@ -655,6 +644,8 @@ namespace ERP.NSQuell.Controllers
                 return Json(new { ok = false, message = "No se puede restablecer la contraseña de un usuario inactivo." });
             }
 
+            // Una contraseña enviada por correo siempre se considera temporal.
+            forzarCambio = forzarCambio || enviarCorreo;
             await RestablecerPasswordUsuarioAsync(usuario.UsuarioID, nuevaPassword, forzarCambio);
 
             var mensajes = new List<string>
@@ -973,39 +964,12 @@ namespace ERP.NSQuell.Controllers
             return lista;
         }
 
-        private async Task<string?> ObtenerContrasenaUsuarioAsync(int usuarioId)
-        {
-            string? cnn = _context.Database.GetConnectionString();
-
-            if (string.IsNullOrWhiteSpace(cnn))
-            {
-                return null;
-            }
-
-            await using var conn = new Microsoft.Data.SqlClient.SqlConnection(cnn);
-            await conn.OpenAsync();
-
-            const string sql = @"
-                SELECT TOP 1 Contrasena
-                FROM dbo.Usuarios
-                WHERE UsuarioID = @UsuarioID";
-
-            await using var cmd = new Microsoft.Data.SqlClient.SqlCommand(sql, conn);
-            cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
-
-            var result = await cmd.ExecuteScalarAsync();
-
-            return result == null || result == DBNull.Value
-                ? null
-                : result.ToString();
-        }
-
         private async Task<(bool Ok, string Mensaje)> EnviarCorreoAccesosAsync(
             int personaId,
             string correoDestino,
             string nombreCompleto,
             string username,
-            string contrasena)
+            string? contrasena)
         {
             if (personaId <= 0)
             {
@@ -1022,14 +986,11 @@ namespace ERP.NSQuell.Controllers
                 return (false, "No se recibió el nombre de usuario.");
             }
 
-            if (string.IsNullOrWhiteSpace(contrasena))
-            {
-                return (false, "No se recibió la contraseña del usuario.");
-            }
-
             var nombreSeguro = WebUtility.HtmlEncode(nombreCompleto ?? "Usuario");
             var usernameSeguro = WebUtility.HtmlEncode(username);
-            var contrasenaSeguro = WebUtility.HtmlEncode(contrasena);
+            var detalleAcceso = string.IsNullOrWhiteSpace(contrasena)
+                ? "<p>Si no recuerdas tu contraseña, solicita un restablecimiento al área de TI.</p>"
+                : $"<p><strong>Contraseña temporal:</strong> {WebUtility.HtmlEncode(contrasena)}</p><p>Deberás cambiarla al iniciar sesión.</p>";
 
             const string asunto = "Accesos al ERP";
 
@@ -1047,11 +1008,11 @@ namespace ERP.NSQuell.Controllers
 
     <div style='padding:22px; color:#333;'>
       <p>Hola <strong>{nombreSeguro}</strong>,</p>
-      <p>Te compartimos tus credenciales para ingresar al ERP.</p>
+      <p>Te compartimos la información de acceso al ERP.</p>
 
       <div style='background:#f8f9fa; border-left:4px solid #ff6d00; padding:14px 16px; border-radius:6px; margin:16px 0;'>
         <p style='margin:0 0 8px;'><strong>Usuario:</strong> {usernameSeguro}</p>
-        <p style='margin:0;'><strong>Contraseña:</strong> {contrasenaSeguro}</p>
+        {detalleAcceso}
       </div>
 
       <p>Ingresa aquí:</p>
@@ -1291,7 +1252,7 @@ namespace ERP.NSQuell.Controllers
 
             await using var cmd = new Microsoft.Data.SqlClient.SqlCommand(sql, conn);
             cmd.Parameters.AddWithValue("@UsuarioID", usuarioId);
-            cmd.Parameters.AddWithValue("@NuevaPassword", nuevaPassword);
+            cmd.Parameters.Add("@NuevaPassword", System.Data.SqlDbType.NVarChar, 250).Value = PasswordSegura.ParaGuardar(nuevaPassword, _hashContrasenas);
             cmd.Parameters.AddWithValue("@DebeCambiarPassword", forzarCambio ? 1 : 0);
 
             await cmd.ExecuteNonQueryAsync();
