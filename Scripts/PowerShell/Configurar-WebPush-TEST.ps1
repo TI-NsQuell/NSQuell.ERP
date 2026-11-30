@@ -6,7 +6,8 @@ mantener ACL restringida, fuera de wwwroot y de archivos compartidos.
 #>
 param(
     [Parameter(Mandatory=$true)][string]$RutaAppSettings,
-    [Parameter(Mandatory=$true)][string]$UsuarioPiloto
+    [Parameter(Mandatory=$true)][string]$UsuarioPiloto,
+    [switch]$SoloDiagnostico
 )
 $ErrorActionPreference='Stop'
 $path=(Resolve-Path -LiteralPath $RutaAppSettings).Path
@@ -104,16 +105,68 @@ $original=[IO.File]::ReadAllText($path)
 $sinComentarios=Remove-JsonComments $original
 $limpio=Normalize-Jsonc $sinComentarios
 $config=Read-JsonConfig $limpio
-if (-not $config.ConnectionStrings.DefaultConnection) {throw 'Falta la conexion SQL de TEST.'}
-$builder=New-Object System.Data.Common.DbConnectionStringBuilder
-$builder.ConnectionString=$config.ConnectionStrings.DefaultConnection
-$server=$null
-foreach ($name in @('Data Source','Server','Address','Addr','Network Address')) {
-    if ($builder.ContainsKey($name)) {$server=[string]$builder[$name];break}
+if (-not $config.ConnectionStrings.DefaultConnection) {throw 'Falta DefaultConnection en este archivo. Revisar las fuentes de configuracion IIS sin compartir credenciales.'}
+
+# Una IP con puerto fijo o un alias SQL puede llegar a ERP_TEST aunque
+# Data Source no termine en \ERP_TEST. No cambiar la cadena original.
+# Validar la identidad devuelta por SQL con la misma proteccion del worker.
+$cn=$null
+$cmd=$null
+$reader=$null
+try {
+    $builder=New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+    $builder.ConnectionString=[string]$config.ConnectionStrings.DefaultConnection
+    # Microsoft.Data.SqlClient cifra por defecto; conservar esa proteccion
+    # cuando Encrypt no se especifica en el archivo.
+    if (-not $builder.ShouldSerialize('Encrypt')) {$builder.Encrypt=$true}
+    $builder.ConnectTimeout=8
+    $builder.Pooling=$false
+    $cn=New-Object System.Data.SqlClient.SqlConnection
+    $cn.ConnectionString=$builder.ConnectionString
+    $cn.Open()
+    $cmd=$cn.CreateCommand()
+    $cmd.CommandTimeout=5
+    $cmd.CommandText=@'
+SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) AS Servidor,
+       CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')) AS Instancia,
+       DB_NAME() AS BaseDatos;
+'@
+    $reader=$cmd.ExecuteReader()
+    if (-not $reader.Read()) {throw 'Sin identidad SQL.'}
+    $servidorReal=[string]$reader['Servidor']
+    $instanciaReal=[string]$reader['Instancia']
+    $baseReal=[string]$reader['BaseDatos']
+} catch {
+    # No mostrar excepciones originales: pueden contener datos de conexion.
+    $e=$_.Exception
+    while ($e.InnerException) {$e=$e.InnerException}
+    $detalle=$e.GetType().Name
+    if ($e -is [System.Data.SqlClient.SqlException]) {
+        $detalle+='; codigo SQL '+$e.Number
+    }
+    throw "No se pudo verificar SQL con DefaultConnection de appsettings.json ($detalle). No se modifico. Revisar conectividad, TLS y fuentes de configuracion IIS."
+} finally {
+    if ($reader) {$reader.Dispose()}
+    if ($cmd) {$cmd.Dispose()}
+    if ($cn) {$cn.Dispose()}
 }
-if ($server -notmatch '(?i)\\ERP_TEST(?:,\d+)?$') {
-    throw 'El appsettings seleccionado no declara ERP_TEST. No se modifico.'
+$testAutorizado=($servidorReal -ieq 'WIN-FJ96BA1UR50\ERP_TEST' -and
+                 $instanciaReal -ieq 'ERP_TEST' -and $baseReal -ieq 'ERP_QUELL')
+[pscustomobject]@{
+    ServidorSQL=$servidorReal
+    InstanciaSQL=$instanciaReal
+    BaseDatos=$baseReal
+    ERPTestAutorizado=$testAutorizado
+} | Format-List | Out-Host
+if (-not $testAutorizado) {
+    throw 'La identidad real no corresponde a ERP_TEST autorizado. No se modifico. Revisar configuracion IIS.'
 }
+if ($SoloDiagnostico) {
+    Write-Host 'Diagnostico de solo lectura completado. No se modifico ningun archivo.'
+    return
+}
+# El worker volvera a comprobar el destino SQL efectivo al ejecutar IIS.
+
 if ($UsuarioPiloto -notmatch '^[a-zA-Z0-9._-]{1,100}$') {throw 'Usuario piloto no valido.'}
 $pub=[string]$config.Push.PublicKey
 $priv=[string]$config.Push.PrivateKey
