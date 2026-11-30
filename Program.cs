@@ -68,8 +68,8 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 if (string.IsNullOrWhiteSpace(connectionString))
 {
     throw new InvalidOperationException(
-        "Falta ConnectionStrings:DefaultConnection. Configure User Secrets en Development " +
-        "o ConnectionStrings__DefaultConnection en el entorno de IIS.");
+        "Falta ConnectionStrings:DefaultConnection. Configure appsettings.json local, " +
+        "User Secrets en Development o ConnectionStrings__DefaultConnection en IIS.");
 }
 
 // Registrar el contexto de la base de datos

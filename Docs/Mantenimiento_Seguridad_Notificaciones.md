@@ -1,48 +1,54 @@
 # Mantenimiento ERP NS Quell - etapa 1
 
-## IMPORTANTE: configurar antes de actualizar o publicar
+## Configuracion local (Windows)
 
-La cadena de conexion ya no se versiona en appsettings.json. El ERP normal
-requiere ConnectionStrings:DefaultConnection. No se cambia el destino SQL
-automaticamente. El portal independiente mantiene NSQ_AA_PUBLIC_SQL y su
-configuracion de aislamiento (NSQ_AA_MODE, servidor, base y host).
+`appsettings.json` es local y no se versiona. Git ignora los archivos
+`appsettings*.json` de la raiz, excepto `appsettings.example.json`.
+La plantilla conserva la configuracion base y no contiene contrasenas SQL.
+No agregar credenciales a la plantilla ni utilizar git add -f para los
+archivos de configuracion privados.
 
-### Desarrollo (Windows)
+### Actualizacion desde una copia anterior
 
-Conservar la cadena autorizada de TEST en un lugar seguro antes de actualizar.
-Si ya esta configurada en User Secrets o en el entorno, no repetir este paso.
-Desde la raiz del proyecto, con el SDK .NET 8:
+Si ya existe appsettings.json con configuracion local, respaldarlo fuera
+del repositorio antes de actualizar: Git va a retirar la version rastreada.
+Si el archivo rastreado tiene cambios locales, restaurar SOLO ese archivo
+a HEAD despues de respaldarlo, luego realizar git pull --ff-only y devolver
+el respaldo a su ruta original. No hacer commit de credenciales.
+Comprobar que git ls-files -- appsettings.json no devuelva ninguna ruta y
+que git check-ignore -v appsettings.json indique la regla del .gitignore.
+
+### Clon nuevo
+
+Desde la raiz del proyecto:
 
 ```powershell
-$secreto = Read-Host 'Cadena de conexion completa de ERP_QUELL TEST' -AsSecureString
-$ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secreto)
-try {
-    $cadena = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
-    @{ 'ConnectionStrings:DefaultConnection' = $cadena } |
-        ConvertTo-Json -Compress |
-        dotnet user-secrets set --project .\ERP.NSQuell.csproj
-    if ($LASTEXITCODE -ne 0) { throw 'No se pudo guardar la configuracion.' }
-} finally {
-    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
-    Remove-Variable cadena,secreto,ptr -ErrorAction SilentlyContinue
+if (-not (Test-Path -LiteralPath 'appsettings.json')) {
+    Copy-Item -LiteralPath 'appsettings.example.json' -Destination 'appsettings.json'
 }
 ```
 
-User Secrets se usa en Development y almacena datos sin cifrar en el perfil
-local de Windows. Proteger dicho perfil. No copiar ni compartir el listado
-de secretos. Reiniciar las terminales o el IDE si se cambia el entorno.
+Editar appsettings.json con la cadena autorizada de TEST en
+ConnectionStrings:DefaultConnection. ASP.NET Core carga este archivo de
+forma habitual. User Secrets sigue siendo opcional: en Development sus
+valores, las variables de entorno y los argumentos pueden tener precedencia
+sobre appsettings.json. No copiar su contenido a commits ni chats.
 
 ### IIS (ERP TEST y ERP PROD)
 
-Configurar ConnectionStrings__DefaultConnection por aplicacion/pool con la
-cadena de su ambiente, o mediante un proveedor seguro de configuracion.
-No configurar una variable global compartida entre TEST y PROD. No publicar
-hasta verificar la configuracion y disponer de un respaldo de la publicacion
-anterior. Conservar el proveedor SFTP y la configuracion de correo actuales.
-El portal externo usa NSQ_AA_PUBLIC_SQL, no esta variable del ERP normal.
+Cada aplicacion requiere su propia configuracion. Crear su appsettings.json
+a partir de la plantilla o utilizar ConnectionStrings__DefaultConnection
+por aplicacion/pool u otro proveedor seguro. El portal externo conserva su
+conexion independiente NSQ_AA_PUBLIC_SQL y su configuracion de aislamiento.
+
+Gitignore controla Git, no MSBuild ni IIS: la publicacion normal puede
+incluir appsettings.json local. Antes de publicar verificar que no se copie
+la cadena de TEST a PROD ni la de PROD a TEST. No distribuir publicaciones
+con secretos; restringir los permisos del archivo y evitar incluirlo en
+paquetes compartidos. No se modifica el mecanismo actual de publicacion.
 Si falta DefaultConnection, el ERP normal se detiene con un mensaje claro.
 
-El repositorio aun puede contener credenciales en su historial y otras ramas.
+El repositorio puede contener credenciales en el historial y otras ramas.
 Rotarlas de forma coordinada y revisar exposicion, permisos, copias e historial.
 Convertirlo en privado no sustituye la rotacion. No versionar volcados PROD.
 

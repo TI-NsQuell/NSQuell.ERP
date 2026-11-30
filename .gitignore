@@ -28,3 +28,7 @@ appsettings.*.local.json
 *.bacpac
 ERP_QUELL - PROD*.sql
 ERP_QUELL - TEST*.sql
+
+# Local ASP.NET Core settings: ignore real configuration, track only a safe template
+/appsettings*.json
+!/appsettings.example.json
