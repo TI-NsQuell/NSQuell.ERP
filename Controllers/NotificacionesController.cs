@@ -1,15 +1,17 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ERP.NSQuell.Models;
-using ERP.NSQuell.Servicios;
-using System;
 using System.Security.Claims;
 
 namespace ERP.NSQuell.Controllers
 {
+    [Authorize]
     [Route("[controller]")]
     public class NotificacionesController : Controller
     {
+        private const int RolAdministradorErp = 1;
+        private const int MaxTamanioPagina = 100;
         private readonly ApplicationDbContext _context;
 
         public NotificacionesController(ApplicationDbContext context)
@@ -17,99 +19,84 @@ namespace ERP.NSQuell.Controllers
             _context = context;
         }
 
-        // Helpers
         private (int? usuarioId, int? empresaId) GetIds()
         {
-            int? uid = null, eid = null;
+            if (User.Identity?.IsAuthenticated != true)
+                return (null, null);
 
-            // 1) Claims (preferido)
-            var claim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (int.TryParse(claim, out var cid)) uid = cid;
+            var claim = User.FindFirst("UsuarioID")?.Value
+                ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            int? uid = int.TryParse(claim, out var parsedUid) && parsedUid > 0
+                ? parsedUid
+                : HttpContext.Session.GetInt32("UsuarioID") ?? HttpContext.Session.GetInt32("UsuarioId");
+            if (uid is null or <= 0)
+                return (null, null);
 
-            // 2) Sesión (preferir las variantes con "ID")
-            var uID = HttpContext.Session.GetInt32("UsuarioID");
-            var uId = HttpContext.Session.GetInt32("UsuarioId");
-            var eID = HttpContext.Session.GetInt32("EmpresaID");
-            var eId = HttpContext.Session.GetInt32("EmpresaId");
+            var empresaClaim = User.FindFirst("EmpresaID")?.Value
+                ?? User.FindFirst("EmpresaId")?.Value;
+            int? eid = int.TryParse(empresaClaim, out var parsedEid) && parsedEid > 0
+                ? parsedEid
+                : HttpContext.Session.GetInt32("EmpresaID") ?? HttpContext.Session.GetInt32("EmpresaId");
 
-            if (uid == null) uid = uID ?? uId;
-            eid = eID ?? eId;
-
-            // Normalizar: si ambas existen y son distintas, sobrescribe la vieja
-            if (uID != null && uId != null && uID != uId)
-                HttpContext.Session.SetInt32("UsuarioId", uID.Value);
-            if (eID != null && eId != null && eID != eId)
-                HttpContext.Session.SetInt32("EmpresaId", eID.Value);
-
-            return (uid, eid);
+            return (uid, eid is > 0 ? eid : null);
         }
 
-        private IQueryable<Notificacion> QueryVisiblesPara(int? usuarioId, int? empresaId)
+        // Los avisos personales son exclusivos de su destinatario.
+        // Los avisos sin UsuarioId pueden ser globales o de empresa.
+        private IQueryable<Notificacion> QueryVisiblesPara(int uid, int? empresaId, DateTime ahoraUtc)
         {
-            var ahora = DateTime.Now;
-            return _context.Notificaciones
-                .Where(n => n.FechaEliminacion == null && n.FechaExpiracion > ahora)
-                .Where(n =>
-                       (n.UsuarioId == null && n.EmpresaId == null
-                            && !_context.NotificacionEmpresas.Any(ne => ne.NotificacionId == n.Id)) // GLOBAL
-                    || (empresaId != null && (
-                            _context.NotificacionEmpresas.Any(ne => ne.NotificacionId == n.Id && ne.EmpresaId == empresaId)
-                         || n.EmpresaId == empresaId))                                           // EMPRESA
-                    || (usuarioId != null && n.UsuarioId == usuarioId)                            // USUARIO
-                );
+            return _context.Notificaciones.AsNoTracking()
+                .Where(n => n.FechaEliminacion == null && n.FechaExpiracion > ahoraUtc)
+                .Where(n => n.UsuarioId == uid
+                    || (n.UsuarioId == null &&
+                        ((n.EmpresaId == null &&
+                            !_context.NotificacionEmpresas.Any(ne => ne.NotificacionId == n.Id))
+                        || (empresaId != null &&
+                            (n.EmpresaId == empresaId ||
+                             _context.NotificacionEmpresas.Any(ne =>
+                                 ne.NotificacionId == n.Id && ne.EmpresaId == empresaId))))));
         }
+
         [HttpGet("Contar")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-        public async Task<IActionResult> Contar()
+        public async Task<IActionResult> Contar(CancellationToken cancellationToken)
         {
-            var (usuarioId, empresaId) = GetIds(); // tu helper
-            if (usuarioId == null && empresaId == null)
-                return Json(new { total = 0 });
+            var (usuarioId, empresaId) = GetIds();
+            if (usuarioId is not int uid) return Unauthorized();
 
-            // Notificaciones visibles para el contexto actual
-            var visibles = QueryVisiblesPara(usuarioId, empresaId).AsNoTracking();
-
-            // Si no hay usuario logueado, no sabemos lecturas -> cuenta todas visibles
-            if (usuarioId == null)
-            {
-                var totalVisibles = await visibles.CountAsync();
-                return Json(new { total = totalVisibles });
-            }
-
-            // NO leídas = visibles donde no existe registro en NotificacionLecturas para este usuario
-            var uid = usuarioId.Value;
-
-            var totalNoLeidas = await visibles
+            var total = await QueryVisiblesPara(uid, empresaId, DateTime.UtcNow)
                 .Where(n => !_context.NotificacionLecturas
                     .Any(l => l.NotificacionId == n.Id && l.UsuarioId == uid))
-                .CountAsync();
-
-            return Json(new { total = totalNoLeidas });
+                .CountAsync(cancellationToken);
+            return Json(new { total });
         }
 
         [HttpGet("Listar")]
-        public async Task<IActionResult> Listar(int pagina = 1, int tamanio = 12, bool soloNoLeidas = false)
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> Listar(int pagina = 1, int tamanio = 12,
+            bool soloNoLeidas = false, CancellationToken cancellationToken = default)
         {
             var (usuarioId, empresaId) = GetIds();
-            if (usuarioId == null && empresaId == null)
-                return Json(new { total = 0, pagina, tamanio, items = Array.Empty<object>() });
+            if (usuarioId is not int uid) return Unauthorized();
 
-            var q = QueryVisiblesPara(usuarioId, empresaId);
-
-            if (soloNoLeidas && usuarioId != null)
-            {
+            pagina = Math.Max(1, pagina);
+            tamanio = Math.Clamp(tamanio, 1, MaxTamanioPagina);
+            var q = QueryVisiblesPara(uid, empresaId, DateTime.UtcNow);
+            if (soloNoLeidas)
                 q = q.Where(n => !_context.NotificacionLecturas
-                                  .Any(l => l.NotificacionId == n.Id && l.UsuarioId == usuarioId));
-            }
+                    .Any(l => l.NotificacionId == n.Id && l.UsuarioId == uid));
 
-            q = q.OrderByDescending(n => n.FechaCreacion);
+            var total = await q.CountAsync(cancellationToken);
+            var offset = ((long)pagina - 1) * tamanio;
+            if (offset >= total)
+                return Json(new { total, pagina, tamanio, items = Array.Empty<object>() });
 
-            var total = await q.CountAsync();
-
-            var items = await q.Skip((pagina - 1) * tamanio).Take(tamanio)
+            var items = await q.OrderByDescending(n => n.FechaCreacion)
+                .ThenByDescending(n => n.Id)
+                .Skip((int)offset).Take(tamanio)
                 .Select(n => new
                 {
-                   n.Id,
+                    n.Id,
                     n.Titulo,
                     n.Mensaje,
                     n.Tipo,
@@ -117,91 +104,76 @@ namespace ERP.NSQuell.Controllers
                     n.IdOrigen,
                     n.TablaOrigen,
                     n.UrlDestino,
-                    EsLeida = usuarioId != null && _context.NotificacionLecturas
-                                  .Any(l => l.NotificacionId == n.Id && l.UsuarioId == usuarioId),
+                    EsLeida = _context.NotificacionLecturas
+                        .Any(l => l.NotificacionId == n.Id && l.UsuarioId == uid),
                     n.FechaCreacion
                 })
-                .ToListAsync();
-
-           return Json(new { total, pagina, tamanio, items });
+                .ToListAsync(cancellationToken);
+            return Json(new { total, pagina, tamanio, items });
         }
 
-        // Marca UNA como leída (con mismo contrato JSON)
         [HttpPost("MarcarLeida/{id:int}")]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> MarcarLeida(int id)
+        public async Task<IActionResult> MarcarLeida(int id, CancellationToken cancellationToken)
         {
             var (usuarioId, empresaId) = GetIds();
-            if (usuarioId == null) return Unauthorized();
-            var uid = usuarioId.Value;
+            if (usuarioId is not int uid) return Unauthorized();
+            if (id <= 0) return NotFound();
 
-            var visible = await QueryVisiblesPara(usuarioId, empresaId)
-                .AsNoTracking()
-                .AnyAsync(n => n.Id == id);
-            if (!visible) return NotFound();
+            var ahoraUtc = DateTime.UtcNow;
+            if (!await QueryVisiblesPara(uid, empresaId, ahoraUtc)
+                .AnyAsync(n => n.Id == id, cancellationToken))
+                return NotFound();
 
-            var ya = await _context.NotificacionLecturas
-                .AnyAsync(l => l.NotificacionId == id && l.UsuarioId == uid);
-
-            if (!ya)
-            {
-                _context.NotificacionLecturas.Add(new NotificacionLectura
-                {
-                    NotificacionId = id,
-                    UsuarioId = uid,
-                    FechaLeida = DateTime.UtcNow
-                });
-                try { await _context.SaveChangesAsync(); }
-                catch { /* si tienes UNIQUE, ignora duplicado por carrera */ }
-            }
-
-            return Json(new { ok = true, updated = ya ? 0 : 1 });
+            var updated = await InsertarLecturasAsync(uid, empresaId, id, ahoraUtc, cancellationToken);
+            return Json(new { ok = true, updated });
         }
 
-        // Marca TODAS las visibles como leídas (usada al abrir el panel)
         [HttpPost("MarcarTodasLeidas")]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> MarcarTodasLeidas()
+        public async Task<IActionResult> MarcarTodasLeidas(CancellationToken cancellationToken)
         {
             var (usuarioId, empresaId) = GetIds();
-            if (usuarioId == null) return Unauthorized();
-            var uid = usuarioId.Value;
+            if (usuarioId is not int uid) return Unauthorized();
 
-            // Ids de notificaciones visibles para este contexto
-            var visiblesIds = await QueryVisiblesPara(usuarioId, empresaId)
-                .Select(n => n.Id)
-                .ToListAsync();
-
-            if (visiblesIds.Count == 0)
-                return Json(new { ok = true, updated = 0 });
-
-            // Ids ya leídos por este usuario
-            var yaLeidos = await _context.NotificacionLecturas
-                .Where(l => l.UsuarioId == uid && visiblesIds.Contains(l.NotificacionId))
-                .Select(l => l.NotificacionId)
-                .ToListAsync();
-
-            var setYa = new HashSet<int>(yaLeidos);
-            var nuevos = visiblesIds
-                .Where(id => !setYa.Contains(id))
-                .Select(id => new NotificacionLectura
-                {
-                    NotificacionId = id,
-                    UsuarioId = uid,
-                    FechaLeida = DateTime.UtcNow
-                })
-                .ToList();
-
-            if (nuevos.Count > 0)
-            {
-                _context.NotificacionLecturas.AddRange(nuevos);
-                await _context.SaveChangesAsync();
-            }
-
-            return Json(new { ok = true, updated = nuevos.Count });
+            var updated = await InsertarLecturasAsync(uid, empresaId, null, DateTime.UtcNow, cancellationToken);
+            return Json(new { ok = true, updated });
         }
 
+        // Una sola operacion parametrizada; no descarga los IDs al proceso.
+        // UPDLOCK/HOLDLOCK protege el NOT EXISTS concurrente y se conserva el indice unico.
+        // La condicion de visibilidad debe coincidir con QueryVisiblesPara.
+        private async Task<int> InsertarLecturasAsync(int usuarioId, int? empresaId,
+            int? notificacionId, DateTime ahoraUtc, CancellationToken cancellationToken)
+        {
+            var eid = empresaId.GetValueOrDefault();
+            var nid = notificacionId.GetValueOrDefault();
+            var updated = await _context.Database.ExecuteSqlInterpolatedAsync($@"
+DECLARE @uid int = {usuarioId};
+DECLARE @eid int = {eid};
+DECLARE @nid int = {nid};
+DECLARE @ahora datetime = {ahoraUtc};
 
+INSERT INTO dbo.NotificacionLecturas (NotificacionId, UsuarioId, FechaLeida)
+SELECT n.Id, @uid, {ahoraUtc}
+FROM dbo.Notificaciones AS n
+WHERE (@nid = 0 OR n.Id = @nid)
+  AND n.FechaEliminacion IS NULL AND n.FechaExpiracion > @ahora
+  AND (n.UsuarioId = @uid
+       OR (n.UsuarioId IS NULL AND (
+            (n.EmpresaId IS NULL AND NOT EXISTS (
+                SELECT 1 FROM dbo.NotificacionEmpresas AS ne WHERE ne.NotificacionId = n.Id))
+            OR (@eid > 0 AND (
+                n.EmpresaId = @eid OR EXISTS (
+                    SELECT 1 FROM dbo.NotificacionEmpresas AS ne
+                    WHERE ne.NotificacionId = n.Id AND ne.EmpresaId = @eid))))))
+  AND NOT EXISTS (
+      SELECT 1 FROM dbo.NotificacionLecturas AS l WITH (UPDLOCK, HOLDLOCK)
+      WHERE l.NotificacionId = n.Id AND l.UsuarioId = @uid);", cancellationToken);
+            return Math.Max(0, updated);
+        }
+
+        // Los servicios de negocio siguen generando avisos directamente.
         [HttpPost("Crear")]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Crear(
@@ -211,24 +183,37 @@ namespace ERP.NSQuell.Controllers
             [FromForm] int idOrigen,
             [FromForm] string tablaOrigen,
             [FromForm] int? usuarioId,
-            [FromForm] int? empresaId)
+            [FromForm] int? empresaId,
+            CancellationToken cancellationToken)
         {
+            var (actorId, _) = GetIds();
+            if (actorId is not int uid) return Unauthorized();
+            if (!await _context.Usuarios.AsNoTracking()
+                .AnyAsync(u => u.UsuarioID == uid && u.Activo && u.RolID == RolAdministradorErp,
+                    cancellationToken))
+                return Forbid();
+
+            if (!ModelState.IsValid || string.IsNullOrWhiteSpace(tipo) || tipo.Length > 30
+                || string.IsNullOrWhiteSpace(titulo) || titulo.Length > 200
+                || string.IsNullOrWhiteSpace(tablaOrigen) || tablaOrigen.Length > 40
+                || (mensaje?.Length ?? 0) > 500 || usuarioId is <= 0 || empresaId is <= 0)
+                return BadRequest(new { ok = false, error = "Datos de notificacion invalidos." });
+
+            var ahoraUtc = DateTime.UtcNow;
             var notif = new Notificacion
             {
-                Tipo = tipo,
-                Titulo = titulo,
+                Tipo = tipo.Trim(),
+                Titulo = titulo.Trim(),
                 Mensaje = mensaje,
                 IdOrigen = idOrigen,
-                TablaOrigen = tablaOrigen,
+                TablaOrigen = tablaOrigen.Trim(),
                 UsuarioId = usuarioId,
                 EmpresaId = empresaId,
-                FechaCreacion = DateTime.UtcNow,
-                FechaExpiracion = DateTime.UtcNow.AddDays(30)
+                FechaCreacion = ahoraUtc,
+                FechaExpiracion = ahoraUtc.AddDays(30)
             };
-
             _context.Notificaciones.Add(notif);
-            await _context.SaveChangesAsync();
-
+            await _context.SaveChangesAsync(cancellationToken);
             return Json(new { ok = true, id = notif.Id });
         }
     }

@@ -65,6 +65,12 @@ builder.WebHost.ConfigureKestrel(options =>
 
 // Obtener la cadena de conexiÃ³n desde appsettings.json
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException(
+        "Falta ConnectionStrings:DefaultConnection. Configure User Secrets en Development " +
+        "o ConnectionStrings__DefaultConnection en el entorno de IIS.");
+}
 
 // Registrar el contexto de la base de datos
 builder.Services.AddDbContext<ApplicationDbContext>(options =>

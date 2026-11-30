@@ -12,3 +12,19 @@ appsettings.Development.json
 # Archivos generados durante la importacion de Releases
 App_Data/Releases/PendientesValidar/
 App_Data/Releases/Originales/
+
+# Private settings and database exports: never commit credentials or production data
+appsettings.Production.json
+appsettings.Staging.json
+appsettings.Local.json
+appsettings.*.local.json
+.env
+.env.*
+!.env.example
+*.bak
+*.trn
+*.mdf
+*.ldf
+*.bacpac
+ERP_QUELL - PROD*.sql
+ERP_QUELL - TEST*.sql
