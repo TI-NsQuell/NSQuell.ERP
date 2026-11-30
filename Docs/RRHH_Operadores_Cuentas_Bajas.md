@@ -1,0 +1,7 @@
+# RH: operadores, cuentas y bajas
+
+- Operadores muestra solo colaboradores activos; BajasOperadores muestra los dados de baja. Ambos tienen acceso con los permisos RH existentes.
+- La cuenta ERP y la matriz de competencias ya no son requisitos para aparecer en el directorio de programación semanal rápida. Persona activa y puesto/matriz/rol de operador identifican los candidatos. No se crean competencias ni se permite automáticamente trabajar una parte no autorizada.
+- HabilitarCuentaOperador es una acción explícita de RH sobre PersonaID existente. Crea únicamente una cuenta de operador si no hay otra cuenta; un rol distinto o varias cuentas bloquean la operación. No duplica personas ni cambia contraseñas existentes. Las nuevas cuentas reciben temporal aleatoria y cambio obligatorio; no hay migración masiva.
+- Una baja deshabilita las cuentas de operador y cancela las asignaciones que empiezan desde la fecha de baja; si una asignación cruza esa fecha, conserva solo el tramo anterior. Se mantienen los registros y el historial de producción. Reactivar requiere programar de nuevo, sin restaurar automáticamente horarios cancelados. No modifica capturas históricas, ejecuciones ni polivalencia.
+- Probar en TEST: activo sin cuenta, activo sin competencias, operador con rol distinto, duplicidad, baja con horario futuro y anterior, reactivación, y permisos. Ejecutar diagnóstico 09 si es necesario. No hay DDL ni actualización masiva de personas.

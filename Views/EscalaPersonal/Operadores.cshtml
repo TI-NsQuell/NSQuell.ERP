@@ -1,6 +1,6 @@
 ﻿@model ERP.NSQuell.Models.EscalaPersonalOperadoresRhVm
 @{
-    ViewData["Title"] = "Operadores - Recursos Humanos";
+    ViewData["Title"] = Model.MostrarBajas ? "Bajas de operadores - Recursos Humanos" : "Operadores - Recursos Humanos";
     Layout = "~/Views/Shared/_Layout.cshtml";
 }
 
@@ -15,14 +15,15 @@
     <header class="rhop-header">
         <div>
             <div class="rhop-eyebrow">Recursos Humanos</div>
-            <h1>Operadores de Producción</h1>
+            <h1>@(Model.MostrarBajas ? "Bajas de personal · Operadores" : "Operadores de Producción")</h1>
             <p>
                 Este listado es la fuente administrativa de altas y bajas. La polivalencia conserva las piezas y niveles de cada operador.
             </p>
         </div>
-        <button type="button" class="rhop-btn rhop-btn-primary" data-open-alta>
-            + Alta de operador
-        </button>
+        @if (!Model.MostrarBajas)
+        {
+            <button type="button" class="rhop-btn rhop-btn-primary" data-open-alta>+ Alta de operador</button>
+        }
     </header>
 
     @if (TempData["Exito"] != null)
@@ -41,19 +42,19 @@
         <article><span>Cuenta ERP activa</span><strong>@Model.ConCuentaActiva</strong></article>
     </section>
 
+    <nav class="d-flex gap-2 flex-wrap mb-3" aria-label="Directorio de personal">
+        <a asp-action="Operadores" class="btn @(Model.MostrarBajas ? "btn-outline-secondary" : "btn-primary")">Operadores activos (@Model.Activos)</a>
+        <a asp-action="BajasOperadores" class="btn @(Model.MostrarBajas ? "btn-primary" : "btn-outline-secondary")">Bajas de personal (@Model.Inactivos)</a>
+    </nav>
     <section class="rhop-panel">
         <div class="rhop-panel-head">
             <div>
-                <h2>Directorio de operadores</h2>
+                <h2>@(Model.MostrarBajas ? "Historial de bajas" : "Directorio de operadores activos")</h2>
                 <p>Dar de baja no elimina historial. El operador deja de aparecer como disponible para nuevas asignaciones.</p>
             </div>
             <div class="rhop-filters">
                 <input id="rhopSearch" type="search" placeholder="Buscar por nombre, control o usuario" />
-                <select id="rhopStatus">
-                    <option value="">Todos</option>
-                    <option value="activo">Activos</option>
-                    <option value="inactivo">Dados de baja</option>
-                </select>
+                <span class="text-muted small">@(Model.MostrarBajas ? "Solo bajas" : "Solo activos")</span>
             </div>
         </div>
 
@@ -70,7 +71,7 @@
                     </tr>
                 </thead>
                 <tbody id="rhopRows">
-                @foreach (var op in Model.Operadores)
+                @foreach (var op in Model.Operadores.Where(x => x.PersonaActiva != Model.MostrarBajas))
                 {
                     var estado = op.PersonaActiva ? "activo" : "inactivo";
                     var search = $"{op.NumeroControl} {op.NombreCompleto} {op.Username}".ToLowerInvariant();
@@ -120,7 +121,16 @@
                         </td>
                         <td>
                             <div class="rhop-actions">
-                                @if (op.PersonaActiva && op.TieneCuenta)
+                                @if (op.PersonaActiva && (!op.TieneCuenta || !op.UsuarioActivo))
+                                {
+                                    <form asp-action="HabilitarCuentaOperador" method="post"
+                                          data-confirm="Habilitar el acceso ERP de @op.NombreCompleto? No se modificarán las cuentas de otros roles ni las contraseñas existentes.">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="personaID" value="@op.PersonaID" />
+                                        <button type="submit" class="rhop-link success">@(op.TieneCuenta ? "Activar cuenta ERP" : "Crear cuenta ERP")</button>
+                                    </form>
+                                }
+                                @if (op.PersonaActiva && op.TieneCuenta && op.UsuarioActivo)
                                 {
                                     <form asp-action="RestablecerPasswordOperador"
                                           method="post"
@@ -282,6 +292,7 @@
 
     search?.addEventListener('input', filter);
     status?.addEventListener('change', filter);
+    filter();
 })();
 </script>
 }

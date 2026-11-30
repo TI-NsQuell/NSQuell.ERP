@@ -1847,6 +1847,8 @@ INNER JOIN dbo.RRHH_EscalaTurnos t
    AND t.EscalaTurnoID = a.EscalaTurnoID
 WHERE a.EscalaID = @EscalaID
   AND a.Activo = 1
+  AND (ISNULL(p.EsColaboradorActivo,0)=1
+       OR (p.FechaBaja IS NOT NULL AND a.FechaFin<p.FechaBaja))
 ORDER BY
     f.Orden,
     m.Codigo,

@@ -32,7 +32,12 @@ namespace ERP.NSQuell.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> Operadores()
+        public Task<IActionResult> Operadores() => DirectorioOperadoresRRHHV2Async(false);
+
+        [HttpGet]
+        public Task<IActionResult> BajasOperadores() => DirectorioOperadoresRRHHV2Async(true);
+
+        private async Task<IActionResult> DirectorioOperadoresRRHHV2Async(bool bajas)
         {
             if (!await PuedeGestionarOperadoresRRHHV1Async())
                 return StatusCode(403);
@@ -40,10 +45,102 @@ namespace ERP.NSQuell.Controllers
             var modelo = new EscalaPersonalOperadoresRhVm
             {
                 PuedeAdministrar = true,
+                MostrarBajas = bajas,
                 Operadores = await CargarOperadoresRRHHV1Async()
             };
 
             return View("Operadores", modelo);
+        }
+
+        // Habilitar el acceso de una persona existente no equivale a darle de alta
+        // otra vez ni a alterar su polivalencia o sus datos de RH.
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> HabilitarCuentaOperador(int personaID)
+        {
+            if (!await PuedeGestionarOperadoresRRHHV1Async()) return Forbid();
+            if (personaID <= 0) return BadRequest();
+
+            await using var cn = new SqlConnection(_connectionString);
+            await cn.OpenAsync();
+            await using var tx = (SqlTransaction)await cn.BeginTransactionAsync(IsolationLevel.Serializable);
+            try
+            {
+                await ValidarEstructuraOperadoresRRHHV1Async(cn, tx);
+                var rolId = await ObtenerRolOperadorRRHHV1Async(cn, tx);
+                var departamentoId = await ObtenerDepartamentoProduccionRRHHV1Async(cn, tx);
+                string nombre, paterno, materno;
+                const string sqlPersona = @"
+SELECT p.Nombre,p.ApellidoPaterno,p.ApellidoMaterno
+FROM dbo.Persona p WITH(UPDLOCK,HOLDLOCK)
+WHERE p.PersonaID=@ID AND ISNULL(p.EsColaboradorActivo,0)=1
+  AND (
+      UPPER(LTRIM(RTRIM(ISNULL(p.Puesto,N'')))) COLLATE Modern_Spanish_CI_AI LIKE N'%OPERADOR%'
+      OR EXISTS(SELECT 1 FROM dbo.RRHH_PolivalenciaCompetencias c
+                WHERE c.PersonalID=p.PersonaID AND c.Activo=1
+                  AND UPPER(LTRIM(RTRIM(ISNULL(c.PuestoMatriz,N''))))=N'OPERADOR')
+      OR EXISTS(SELECT 1 FROM dbo.Usuarios u WHERE u.PersonaID=p.PersonaID AND u.RolID=@Rol)
+  );";
+                await using (var cmd = new SqlCommand(sqlPersona,cn,tx))
+                {
+                    cmd.Parameters.Add("@ID",SqlDbType.Int).Value=personaID;
+                    cmd.Parameters.Add("@Rol",SqlDbType.Int).Value=rolId;
+                    await using var rd=await cmd.ExecuteReaderAsync();
+                    if(!await rd.ReadAsync()) throw new InvalidOperationException("La persona no es un operador activo.");
+                    nombre=rd["Nombre"]?.ToString()??"";
+                    paterno=rd["ApellidoPaterno"]?.ToString()??"";
+                    materno=rd["ApellidoMaterno"]?.ToString()??"";
+                }
+
+                var cuenta=await ObtenerCuentaPersonaRRHHV1Async(personaID,cn,tx);
+                var marcador=await TieneColumnaGestionMatrizRRHHV1Async(cn,tx);
+                if(cuenta.UsuarioID.HasValue)
+                {
+                    if(cuenta.RolID != rolId)
+                        throw new InvalidOperationException("La persona ya tiene una cuenta de otro rol. Debe revisarla TI; no se cambiaron sus permisos.");
+                    var sql=@"UPDATE dbo.Usuarios SET Activo=1,DepartamentoID=@Depto" +
+                        (marcador?",GestionadoPorMatrizPolivalencia=0":"") +
+                        " WHERE UsuarioID=@ID AND PersonaID=@Persona AND RolID=@Rol;";
+                    await using var cmd=new SqlCommand(sql,cn,tx);
+                    cmd.Parameters.Add("@Depto",SqlDbType.Int).Value=departamentoId;
+                    cmd.Parameters.Add("@ID",SqlDbType.Int).Value=cuenta.UsuarioID.Value;
+                    cmd.Parameters.Add("@Persona",SqlDbType.Int).Value=personaID;
+                    cmd.Parameters.Add("@Rol",SqlDbType.Int).Value=rolId;
+                    if(await cmd.ExecuteNonQueryAsync()!=1) throw new InvalidOperationException("No se pudo habilitar la cuenta.");
+                    await tx.CommitAsync();
+                    TempData["Exito"]=$"Cuenta {cuenta.Username} habilitada. Se conserva su contraseña actual.";
+                    return RedirectToAction(nameof(Operadores));
+                }
+
+                var username=ConstruirUsernameOperadorRRHHV1(nombre,paterno,materno);
+                await ValidarUsernameLibreRRHHV1Async(username,personaID,cn,tx);
+                // Nueva cuenta exclusivamente: temporal aleatoria, no se cambia ninguna
+                // contraseña existente y no se envia la clave por correo.
+                var temporal=Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12))+"a!";
+                var insert=@"INSERT dbo.Usuarios
+(PersonaID,Username,Contrasena,RolID,FechaCreacion,Activo,DebeCambiarPassword,FechaUltimoCambioPassword,DepartamentoID" +
+                    (marcador?",GestionadoPorMatrizPolivalencia":"") + @")
+VALUES(@Persona,@Username,@Password,@Rol,GETDATE(),1,1,NULL,@Depto" +
+                    (marcador?",0":"") + ");";
+                await using(var cmd=new SqlCommand(insert,cn,tx))
+                {
+                    cmd.Parameters.Add("@Persona",SqlDbType.Int).Value=personaID;
+                    cmd.Parameters.Add("@Username",SqlDbType.NVarChar,100).Value=username;
+                    cmd.Parameters.Add("@Password",SqlDbType.NVarChar,250).Value=ERP.NSQuell.Seguridad.PasswordSegura.ParaGuardar(temporal,_hashContrasenas);
+                    cmd.Parameters.Add("@Rol",SqlDbType.Int).Value=rolId;
+                    cmd.Parameters.Add("@Depto",SqlDbType.Int).Value=departamentoId;
+                    await cmd.ExecuteNonQueryAsync();
+                }
+                await tx.CommitAsync();
+                TempData["Exito"]=$"Cuenta creada: {username}. Contraseña temporal: {temporal}. Entrégala directamente al operador; debe cambiarla al iniciar sesión.";
+                return RedirectToAction(nameof(Operadores));
+            }
+            catch(Exception ex)
+            {
+                try { await tx.RollbackAsync(); } catch { }
+                TempData["Error"]="No fue posible habilitar la cuenta: "+ex.Message;
+                return RedirectToAction(nameof(Operadores));
+            }
         }
 
         [HttpPost]
@@ -327,7 +424,7 @@ WHERE p.PersonaID=@PersonaID
                 const string sqlPersona = @"
 UPDATE dbo.Persona
 SET EsColaboradorActivo=@Activo,
-    FechaBaja=CASE WHEN @Activo=1 THEN NULL ELSE CONVERT(date,GETDATE()) END,
+    FechaBaja=CASE WHEN @Activo=1 THEN NULL ELSE COALESCE(FechaBaja,CONVERT(date,GETDATE())) END,
     Puesto=CASE WHEN @Activo=1 THEN N'OPERADOR' ELSE Puesto END
 WHERE PersonaID=@PersonaID;";
 
@@ -364,13 +461,34 @@ WHERE PersonaID=@PersonaID
                     await cmd.ExecuteNonQueryAsync();
                 }
 
+                if (!activar)
+                {
+                    // No borrar asignaciones ni alterar periodos ya concluidos.
+                    // Cancelar futuras y conservar el tramo anterior a la fecha de baja.
+                    const string sqlEscala = @"
+DECLARE @FechaBaja date=CONVERT(date,GETDATE());
+UPDATE a
+SET Activo=CASE WHEN a.FechaInicio>=@FechaBaja THEN 0 ELSE a.Activo END,
+    FechaFin=CASE WHEN a.FechaInicio<@FechaBaja THEN DATEADD(day,-1,@FechaBaja) ELSE a.FechaFin END,
+    FechaModificacion=SYSDATETIME(),
+    ActualizadoPor=@Actor
+FROM dbo.RRHH_EscalaAsignaciones a
+WHERE a.PersonalID=@PersonaID AND a.Activo=1 AND a.FechaFin>=@FechaBaja;";
+                    var actor=ObtenerUsuarioID();
+                    if(!actor.HasValue || actor.Value<=0) throw new InvalidOperationException("No se identificó al usuario de RH.");
+                    await using var cmd=new SqlCommand(sqlEscala,cn,tx);
+                    cmd.Parameters.Add("@PersonaID",SqlDbType.Int).Value=personaID;
+                    cmd.Parameters.Add("@Actor",SqlDbType.Int).Value=actor.Value;
+                    await cmd.ExecuteNonQueryAsync();
+                }
+
                 await tx.CommitAsync();
 
                 TempData["Exito"] = activar
-                    ? "El operador quedó activo nuevamente."
-                    : "El operador fue dado de baja. Se conserva su historial y ya no aparecerá como disponible.";
+                    ? "El operador quedó activo nuevamente. Asigna su nuevo horario; las asignaciones canceladas no se reactivan."
+                    : "Operador dado de baja. Se conservaron los periodos históricos y se retiraron los horarios a partir de hoy.";
 
-                return RedirectToAction(nameof(Operadores));
+                return RedirectToAction(activar ? nameof(Operadores) : nameof(BajasOperadores));
             }
             catch (Exception ex)
             {
@@ -394,6 +512,7 @@ WHERE PersonaID=@PersonaID
 
             try
             {
+                var rolOperadorId=await ObtenerRolOperadorRRHHV1Async(cn,tx);
                 const string sqlDatos = @"
 SELECT TOP(1)
     ISNULL(p.NumeroControl,N'') AS NumeroControl,
@@ -403,7 +522,7 @@ SELECT TOP(1)
 FROM dbo.Persona p
 LEFT JOIN dbo.Usuarios u
   ON u.PersonaID=p.PersonaID
- AND u.RolID=4
+ AND u.RolID=@RolOperadorID
 WHERE p.PersonaID=@PersonaID
 ORDER BY u.UsuarioID;";
 
@@ -414,6 +533,7 @@ ORDER BY u.UsuarioID;";
 
                 await using (var cmd = new SqlCommand(sqlDatos, cn, tx))
                 {
+                    cmd.Parameters.Add("@RolOperadorID", SqlDbType.Int).Value = rolOperadorId;
                     cmd.Parameters.Add("@PersonaID", SqlDbType.Int).Value = personaID;
                     await using var rd = await cmd.ExecuteReaderAsync();
 
@@ -433,7 +553,9 @@ ORDER BY u.UsuarioID;";
                 if (!usuarioID.HasValue)
                     throw new InvalidOperationException("El operador no tiene una cuenta ERP de Operador / Capturista.");
 
-                var password = ConstruirPasswordTemporalOperadorRRHHV1(numeroControl);
+                var password = string.IsNullOrWhiteSpace(numeroControl)
+                    ? Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12))+"a!"
+                    : ConstruirPasswordTemporalOperadorRRHHV1(numeroControl);
 
                 const string sql = @"
 UPDATE dbo.Usuarios
@@ -627,16 +749,6 @@ WHERE ISNULL(p.EsColaboradorActivo,0)=1
             AND c.Activo=1
             AND UPPER(LTRIM(RTRIM(ISNULL(c.PuestoMatriz,N''))))=N'OPERADOR'
       )
-  )
-  AND EXISTS
-  (
-      SELECT 1
-      FROM dbo.Usuarios u
-      INNER JOIN dbo.Roles r ON r.RolID=u.RolID
-      WHERE u.PersonaID=p.PersonaID
-        AND ISNULL(u.Activo,0)=1
-        AND r.Activo=1
-        AND UPPER(LTRIM(RTRIM(r.NombreRol))) COLLATE Modern_Spanish_CI_AI=N'OPERADOR / CAPTURISTA'
   )
 ORDER BY NombreCompleto;";
 
@@ -873,7 +985,7 @@ ORDER BY UsuarioID;";
 SELECT TOP(1) UsuarioID,PersonaID
 FROM dbo.Usuarios
 WHERE UPPER(LTRIM(RTRIM(Username)))=UPPER(@Username)
-  AND PersonaID<>@PersonaID
+  AND (PersonaID IS NULL OR PersonaID<>@PersonaID)
 ORDER BY UsuarioID;";
 
             await using var cmd = new SqlCommand(sql, cn, tx);

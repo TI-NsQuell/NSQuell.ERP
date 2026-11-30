@@ -9,6 +9,7 @@ namespace ERP.NSQuell.Models
     {
         public List<EscalaPersonalOperadorRhVm> Operadores { get; set; } = new();
         public bool PuedeAdministrar { get; set; }
+        public bool MostrarBajas { get; set; }
         public int Total => Operadores.Count;
         public int Activos => Operadores.FindAll(x => x.PersonaActiva).Count;
         public int Inactivos => Operadores.FindAll(x => !x.PersonaActiva).Count;

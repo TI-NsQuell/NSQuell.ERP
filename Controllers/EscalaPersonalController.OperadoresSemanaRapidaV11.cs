@@ -179,12 +179,20 @@ SELECT
         ISNULL(p.ApellidoPaterno,N''),N' ',
         ISNULL(p.ApellidoMaterno,N'')))) AS Nombre,
     COUNT(DISTINCT CASE WHEN c.ParteID IS NOT NULL THEN c.ParteID END) AS Piezas
-FROM dbo.RRHH_PolivalenciaCompetencias c
-INNER JOIN dbo.Persona p
-    ON p.PersonaID=c.PersonalID
-   AND ISNULL(p.EsColaboradorActivo,1)=1
-WHERE c.Activo=1
-  AND UPPER(LTRIM(RTRIM(ISNULL(c.PuestoMatriz,N''))))=N'OPERADOR'
+FROM dbo.Persona p
+LEFT JOIN dbo.RRHH_PolivalenciaCompetencias c
+    ON c.PersonalID=p.PersonaID AND c.Activo=1
+   AND UPPER(LTRIM(RTRIM(ISNULL(c.PuestoMatriz,N''))))=N'OPERADOR'
+WHERE ISNULL(p.EsColaboradorActivo,0)=1
+  AND (
+      UPPER(LTRIM(RTRIM(ISNULL(p.Puesto,N'')))) COLLATE Modern_Spanish_CI_AI LIKE N'%OPERADOR%'
+      OR c.PersonalID IS NOT NULL
+      OR EXISTS (
+          SELECT 1 FROM dbo.Usuarios u JOIN dbo.Roles r ON r.RolID=u.RolID
+          WHERE u.PersonaID=p.PersonaID AND u.Activo=1 AND r.Activo=1
+            AND UPPER(LTRIM(RTRIM(r.NombreRol))) COLLATE Modern_Spanish_CI_AI=N'OPERADOR / CAPTURISTA'
+      )
+  )
 GROUP BY
     p.PersonaID,p.NumeroControl,p.Nombre,p.ApellidoPaterno,p.ApellidoMaterno
 ORDER BY Nombre,p.PersonaID;";
@@ -373,7 +381,7 @@ ORDER BY a.PersonalID,a.AsignacionID;";
 
             foreach(var g in anteriores.GroupBy(x=>x.PersonalID))
             {
-                if(g.Count()!=1) continue;
+                if(g.Count()!=1 || !operadores.Any(op=>op.PersonaID==g.Key)) continue;
                 var a=g.First();
                 if(!turnosActualesPorNombre.TryGetValue(ClaveTurnoRapidaV11(a.TurnoNombre),out var turnoActualId))
                     continue;
@@ -520,12 +528,20 @@ ORDER BY Orden,FuncionID;";
 
             const string sqlOficiales = @"
 SELECT DISTINCT p.PersonaID
-FROM dbo.RRHH_PolivalenciaCompetencias c
-INNER JOIN dbo.Persona p
-    ON p.PersonaID=c.PersonalID
-   AND ISNULL(p.EsColaboradorActivo,1)=1
-WHERE c.Activo=1
-  AND UPPER(LTRIM(RTRIM(ISNULL(c.PuestoMatriz,N''))))=N'OPERADOR';";
+FROM dbo.Persona p
+LEFT JOIN dbo.RRHH_PolivalenciaCompetencias c
+    ON c.PersonalID=p.PersonaID AND c.Activo=1
+   AND UPPER(LTRIM(RTRIM(ISNULL(c.PuestoMatriz,N''))))=N'OPERADOR'
+WHERE ISNULL(p.EsColaboradorActivo,0)=1
+  AND (
+      UPPER(LTRIM(RTRIM(ISNULL(p.Puesto,N'')))) COLLATE Modern_Spanish_CI_AI LIKE N'%OPERADOR%'
+      OR c.PersonalID IS NOT NULL
+      OR EXISTS (
+          SELECT 1 FROM dbo.Usuarios u JOIN dbo.Roles r ON r.RolID=u.RolID
+          WHERE u.PersonaID=p.PersonaID AND u.Activo=1 AND r.Activo=1
+            AND UPPER(LTRIM(RTRIM(r.NombreRol))) COLLATE Modern_Spanish_CI_AI=N'OPERADOR / CAPTURISTA'
+      )
+  );";
 
             await using(var cmd=new SqlCommand(sqlOficiales,cn,tx))
             await using(var rd=await cmd.ExecuteReaderAsync())
@@ -575,7 +591,7 @@ WHERE Activo=1;";
 
                 if(!oficiales.Contains(item.PersonalID))
                     throw new InvalidOperationException(
-                        $"PersonaID {item.PersonalID} ya no pertenece a la matriz vigente de OPERADORES.");
+                        $"PersonaID {item.PersonalID} ya no es un operador activo disponible para programación.");
 
                 if(item.EscalaTurnoID.HasValue &&
                    !turnosValidos.Contains(item.EscalaTurnoID.Value))
