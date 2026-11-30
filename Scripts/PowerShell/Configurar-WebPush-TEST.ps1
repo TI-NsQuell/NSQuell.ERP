@@ -107,55 +107,113 @@ $limpio=Normalize-Jsonc $sinComentarios
 $config=Read-JsonConfig $limpio
 if (-not $config.ConnectionStrings.DefaultConnection) {throw 'Falta DefaultConnection en este archivo. Revisar las fuentes de configuracion IIS sin compartir credenciales.'}
 
-# Una IP con puerto fijo o un alias SQL puede llegar a ERP_TEST aunque
-# Data Source no termine en \ERP_TEST. No cambiar la cadena original.
-# Validar la identidad devuelta por SQL con la misma proteccion del worker.
-$cn=$null
-$cmd=$null
-$reader=$null
-try {
-    $builder=New-Object System.Data.SqlClient.SqlConnectionStringBuilder
-    $builder.ConnectionString=[string]$config.ConnectionStrings.DefaultConnection
-    # Microsoft.Data.SqlClient cifra por defecto; conservar esa proteccion
-    # cuando Encrypt no se especifica en el archivo.
-    if (-not $builder.ShouldSerialize('Encrypt')) {$builder.Encrypt=$true}
-    $builder.ConnectTimeout=8
-    $builder.Pooling=$false
-    $cn=New-Object System.Data.SqlClient.SqlConnection
-    $cn.ConnectionString=$builder.ConnectionString
-    $cn.Open()
-    $cmd=$cn.CreateCommand()
-    $cmd.CommandTimeout=5
-    $cmd.CommandText=@'
-SELECT CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')) AS Servidor,
-       CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')) AS Instancia,
-       DB_NAME() AS BaseDatos;
-'@
-    $reader=$cmd.ExecuteReader()
-    if (-not $reader.Read()) {throw 'Sin identidad SQL.'}
-    $servidorReal=[string]$reader['Servidor']
-    $instanciaReal=[string]$reader['Instancia']
-    $baseReal=[string]$reader['BaseDatos']
-} catch {
-    # No mostrar excepciones originales: pueden contener datos de conexion.
-    $e=$_.Exception
-    while ($e.InnerException) {$e=$e.InnerException}
-    $detalle=$e.GetType().Name
-    if ($e -is [System.Data.SqlClient.SqlException]) {
-        $detalle+='; codigo SQL '+$e.Number
-    }
-    throw "No se pudo verificar SQL con DefaultConnection de appsettings.json ($detalle). No se modifico. Revisar conectividad, TLS y fuentes de configuracion IIS."
-} finally {
-    if ($reader) {$reader.Dispose()}
-    if ($cmd) {$cmd.Dispose()}
-    if ($cn) {$cn.Dispose()}
+# Reutilizar el diagnostico compilado del ERP (Microsoft.Data.SqlClient).
+# No interpretar la cadena con System.Data.SqlClient de .NET Framework,
+# que no admite todas las opciones del proveedor moderno.
+# Program.cs, NSQ_AA_DIAGNOSTICO=1: consulta identidad SQL y retorna
+# ANTES de registrar/iniciar el servidor web, workers o SMTP.
+$root=Split-Path -LiteralPath $path -Parent
+$dll=Join-Path $root 'ERP.NSQuell.dll'
+$runtime=Join-Path $root 'ERP.NSQuell.runtimeconfig.json'
+if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or
+    -not (Test-Path -LiteralPath $runtime -PathType Leaf)) {
+    throw 'No se encontro ERP.NSQuell.dll y su runtimeconfig junto a appsettings.json. Verifica la ruta publicada de IIS TEST. No se modifico.'
 }
-$testAutorizado=($servidorReal -ieq 'WIN-FJ96BA1UR50\ERP_TEST' -and
-                 $instanciaReal -ieq 'ERP_TEST' -and $baseReal -ieq 'ERP_QUELL')
+# Comprobar que el binario publicado incorpora el modo de diagnostico
+# antes de invocarlo. Las cadenas CLI pueden comenzar en offset par o impar.
+# Si no existe, no arriesgar iniciar una version antigua del ERP.
+$bytes=[IO.File]::ReadAllBytes($dll)
+$unicode=[System.Text.Encoding]::Unicode
+$even=$unicode.GetString($bytes)
+$odd=$unicode.GetString($bytes,1,$bytes.Length-1)
+foreach ($marker in @('NSQ_AA_DIAGNOSTICO','Instancia real: ','Base real: ')) {
+    if (-not $even.Contains($marker) -and -not $odd.Contains($marker)) {
+        throw 'El ERP publicado no contiene el diagnostico SQL requerido. Actualiza solo ERP_TEST desde Rama_Adrian. No se modifico.'
+    }
+}
+Remove-Variable bytes,even,odd
+$dotnet=Get-Command dotnet.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($dotnet) {
+    $exe=$dotnet.Source
+} else {
+    $exe=Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+}
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+    throw 'No se encontro el host dotnet.exe de la aplicacion publicada. No se modifico.'
+}
+$psi=New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName=$exe
+$psi.Arguments='"'+$dll+'"'
+$psi.WorkingDirectory=$root
+$psi.UseShellExecute=$false
+$psi.CreateNoWindow=$true
+$psi.RedirectStandardOutput=$true
+$psi.RedirectStandardError=$true
+# Solo modificar el ambiente del proceso hijo; no el servidor ni el pool.
+# La cadena original viaja en memoria, nunca en argumentos, consola o Git.
+# Quitar posibles alias heredados que tambien representan DefaultConnection.
+foreach ($name in @($psi.EnvironmentVariables.Keys)) {
+    $canonical=$name.Replace('__',':')
+    if ($canonical -ieq 'ConnectionStrings:DefaultConnection' -or
+        $name -match '^(SQLCONNSTR|SQLAZURECONNSTR|MYSQLCONNSTR|CUSTOMCONNSTR)_DefaultConnection$') {
+        $psi.EnvironmentVariables.Remove($name)
+    }
+}
+$psi.EnvironmentVariables['ConnectionStrings__DefaultConnection']=[string]$config.ConnectionStrings.DefaultConnection
+$psi.EnvironmentVariables['NSQ_AA_DIAGNOSTICO']='1'
+$psi.EnvironmentVariables['NSQ_AUTOAUDITORIA_PUBLICA']='0'
+$psi.EnvironmentVariables['ASPNETCORE_ENVIRONMENT']='Production'
+$psi.EnvironmentVariables['DOTNET_ENVIRONMENT']='Production'
+$psi.EnvironmentVariables['ASPNETCORE_PREVENTHOSTINGSTARTUP']='true'
+$psi.EnvironmentVariables.Remove('DOTNET_STARTUP_HOOKS')
+$psi.EnvironmentVariables.Remove('ASPNETCORE_HOSTINGSTARTUPASSEMBLIES')
+
+$proc=New-Object System.Diagnostics.Process
+$proc.StartInfo=$psi
+try {
+    if (-not $proc.Start()) {throw 'No se inicio el diagnostico.'}
+    # Leer las dos salidas de forma asincrona para evitar bloqueo de tuberias.
+    $stdout=$proc.StandardOutput.ReadToEndAsync()
+    $stderr=$proc.StandardError.ReadToEndAsync()
+    if (-not $proc.WaitForExit(30000)) {
+        try {$proc.Kill()} catch {}
+        throw 'Tiempo de espera del diagnostico agotado.'
+    }
+    $out=$stdout.GetAwaiter().GetResult()
+    $err=$stderr.GetAwaiter().GetResult()
+    $exit=$proc.ExitCode
+} catch {
+    # No imprimir salida original: podria contener detalles sensibles.
+    throw 'No se pudo ejecutar el diagnostico SQL compilado del ERP. No se modifico. Verificar runtime .NET, ruta publicada y conectividad SQL.'
+} finally {
+    $proc.Dispose()
+    $psi.EnvironmentVariables.Remove('ConnectionStrings__DefaultConnection')
+}
+if ($exit -ne 0) {
+    $tipo=[regex]::Match($err, '(?m)(?:Microsoft\.Data\.SqlClient\.)?(SqlException|ArgumentException|FileNotFoundException|InvalidOperationException|JsonException|PlatformNotSupportedException)\b').Value
+    $codigo=[regex]::Match($err, '(?i)Error Number:\s*(-?\d+)')
+    $detalle="codigo de salida $exit"
+    if ($tipo) {$detalle+="; $tipo"}
+    if ($codigo.Success) {$detalle+="; codigo SQL "+$codigo.Groups[1].Value}
+    throw "El diagnostico SQL del ERP fallo ($detalle). No se modifico. Revisar DefaultConnection y configuracion efectiva de IIS."
+}
+# El diagnostico existente devuelve el nombre real completo y DB_NAME.
+# Exigir coincidencia exacta con los dos valores; el worker adicionalmente
+# verifica InstanceName y existencia de tablas antes de registrar/enviar.
+$servers=[regex]::Matches($out,'(?m)^Instancia real:[ \t]*([^\r\n]+)\r?$')
+$dbs=[regex]::Matches($out,'(?m)^Base real:[ \t]*([^\r\n]+)\r?$')
+if ($servers.Count -ne 1 -or $dbs.Count -ne 1) {
+    throw 'El diagnostico no devolvio una identidad SQL inequivoca. No se modifico.'
+}
+$servidorReal=$servers[0].Groups[1].Value.Trim()
+$baseReal=$dbs[0].Groups[1].Value.Trim()
+$testAutorizado=($servidorReal -ieq 'WIN-FJ96BA1UR50\ERP_TEST' -and $baseReal -ieq 'ERP_QUELL')
+$mostrarServidor=if ($servidorReal -match '^[a-zA-Z0-9_.\\-]{1,128}$') {$servidorReal} else {'[no mostrado]'}
+$mostrarBase=if ($baseReal -match '^[a-zA-Z0-9_.-]{1,128}$') {$baseReal} else {'[no mostrada]'}
 [pscustomobject]@{
-    ServidorSQL=$servidorReal
-    InstanciaSQL=$instanciaReal
-    BaseDatos=$baseReal
+    Proveedor='Microsoft.Data.SqlClient (ERP publicado)'
+    ServidorSQL=$mostrarServidor
+    BaseDatos=$mostrarBase
     ERPTestAutorizado=$testAutorizado
 } | Format-List | Out-Host
 if (-not $testAutorizado) {
@@ -165,7 +223,7 @@ if ($SoloDiagnostico) {
     Write-Host 'Diagnostico de solo lectura completado. No se modifico ningun archivo.'
     return
 }
-# El worker volvera a comprobar el destino SQL efectivo al ejecutar IIS.
+# El worker volvera a comprobar la conexion SQL efectiva de IIS.
 
 if ($UsuarioPiloto -notmatch '^[a-zA-Z0-9._-]{1,100}$') {throw 'Usuario piloto no valido.'}
 $pub=[string]$config.Push.PublicKey
