@@ -52,8 +52,13 @@ try {
     }
     $manifest=[pscustomobject]@{Id=$id;Commit=$commit;Branch=$branch;Files=$files}
     $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Encoding UTF8
-    foreach ($script in @('Instalar-ERP-TEST.ps1','Publicacion-ERP-Comun.ps1')) {
+    foreach ($script in @('Instalar-ERP-TEST.ps1','Instalar-ERP-PROD.ps1','Publicacion-ERP-Comun.ps1','Configurar-WebPush-TEST.ps1','Configurar-WebPush-PROD.ps1','Mantener-ERP-Activo.ps1')) {
         Copy-Item -LiteralPath (Join-Path $src ('Scripts/PowerShell/'+$script)) -Destination $package
+    }
+    $sqlDir=Join-Path $package 'SQL'
+    New-Item -ItemType Directory -Path $sqlDir -Force | Out-Null
+    foreach ($script in @('13_Prevalidar_ERP_PROD.sql','14_Instalar_WebPush_PROD.sql','15_Diagnostico_WebPush_PROD.sql','96_Rollback_WebPush_PROD.sql')) {
+        Copy-Item -LiteralPath (Join-Path $src ('Scripts/SQL/Mantenimiento/'+$script)) -Destination $sqlDir
     }
     Write-Host "Paquete local: $package"
     Write-Host "Archivos incluidos: $($files.Count). Excluidos: $excluded."

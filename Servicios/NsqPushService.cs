@@ -8,19 +8,29 @@ using System.Text.Json;
 
 namespace ERP.NSQuell.Servicios;
 
-// Piloto exclusivo ERP_TEST. No se habilita por ASPNETCORE_ENVIRONMENT ni por una URL.
+// Web Push aislado por ambiente. PROD requiere autorizacion explicita en
+// configuracion y coincidencia de host, instancia SQL y base reales.
 public sealed class NsqPushService
 {
     public const string HostTest = "erpnsqt.nsgroup.com.mx";
+    public const string HostProd = "erp.quell.nsgroup.com.mx";
+    private readonly string _ambiente;
+    private readonly IHostEnvironment _hostEnvironment;
+    internal string Ambiente => _ambiente;
+    internal string HostErp => _ambiente=="PROD"?HostProd:HostTest;
+    internal bool TodosUsuariosActivos => _ambiente=="PROD" &&
+        _config.GetValue<bool>("Push:TodosUsuariosActivos");
     private readonly IConfiguration _config;
     private readonly IDataProtector _protector;
     private readonly ILogger<NsqPushService> _logger;
 
     public NsqPushService(IConfiguration config, IDataProtectionProvider protection,
-        ILogger<NsqPushService> logger)
+        ILogger<NsqPushService> logger, IHostEnvironment hostEnvironment)
     {
         _config = config;
-        _protector = protection.CreateProtector("NSQuell.Push.TEST.v1");
+        _ambiente = (_config["Push:Ambiente"] ?? "TEST").Trim().ToUpperInvariant();
+        _hostEnvironment = hostEnvironment;
+        _protector = protection.CreateProtector("NSQuell.Push."+_ambiente+".v1");
         _logger = logger;
     }
 
@@ -28,7 +38,9 @@ public sealed class NsqPushService
     internal string PrivateKey => _config["Push:PrivateKey"] ?? "";
     internal string Usuarios => _config["Push:UsuariosPiloto"] ?? "";
     internal bool Configurado => _config.GetValue<bool>("Push:Enabled") &&
-        !string.IsNullOrWhiteSpace(Usuarios) && Usuarios.Length <= 1000 &&
+        (_ambiente=="TEST" || (_ambiente=="PROD" && _hostEnvironment.IsProduction())) &&
+        string.Equals((_config["Push:Ambiente"] ?? "TEST").Trim(),_ambiente,StringComparison.OrdinalIgnoreCase) &&
+        (TodosUsuariosActivos || !string.IsNullOrWhiteSpace(Usuarios)) && Usuarios.Length <= 1000 &&
         Base64Valida(PublicKey,65,true) && Base64Valida(PrivateKey,32);
 
     internal static bool HostPermitido(string host)
@@ -65,7 +77,7 @@ public sealed class NsqPushService
         token is {Length:64} && token.All(c=>char.IsAsciiHexDigit(c));
     private static byte[] Hash(string valor) => SHA256.HashData(Encoding.UTF8.GetBytes(valor));
 
-    internal async Task<SqlConnection?> AbrirTestAsync(CancellationToken ct)
+    internal async Task<SqlConnection?> AbrirEntornoAsync(CancellationToken ct)
     {
         if(!Configurado)return null;
         var cn=new SqlConnection(_config.GetConnectionString("DefaultConnection"));
@@ -74,11 +86,13 @@ public sealed class NsqPushService
             await cn.OpenAsync(ct);
             var ok=await cn.ExecuteScalarAsync<int>(new CommandDefinition(@"
 SELECT CASE WHEN DB_NAME()=N'ERP_QUELL'
- AND UPPER(CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')))=N'WIN-FJ96BA1UR50\ERP_TEST'
- AND UPPER(CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')))=N'ERP_TEST'
+ AND UPPER(CONVERT(nvarchar(128),SERVERPROPERTY('ServerName')))=@Servidor
+ AND UPPER(CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')))=@Instancia
  AND OBJECT_ID(N'dbo.NSQ_PushDispositivos',N'U') IS NOT NULL
  AND OBJECT_ID(N'dbo.NSQ_PushEntregas',N'U') IS NOT NULL
- THEN 1 ELSE 0 END;",commandTimeout:5,cancellationToken:ct));
+ THEN 1 ELSE 0 END;",
+                new {Servidor=@"WIN-FJ96BA1UR50\ERP_"+_ambiente,Instancia="ERP_"+_ambiente},
+                commandTimeout:5,cancellationToken:ct));
             if(ok==1)return cn;
             await cn.DisposeAsync();
             return null;
@@ -88,14 +102,14 @@ SELECT CASE WHEN DB_NAME()=N'ERP_QUELL'
 
     // La lista piloto y la relación laboral se reevalúan en cada registro/despacho.
     internal const string UsuarioPermitidoSql=@"u.Activo=1 AND ISNULL(p.EsColaboradorActivo,0)=1
- AND EXISTS(SELECT 1 FROM STRING_SPLIT(@Usuarios,',') a
- WHERE UPPER(LTRIM(RTRIM(a.value)))=UPPER(LTRIM(RTRIM(u.Username))))";
+ AND (@TodosUsuariosActivos=1 OR EXISTS(SELECT 1 FROM STRING_SPLIT(@Usuarios,',') a
+ WHERE UPPER(LTRIM(RTRIM(a.value)))=UPPER(LTRIM(RTRIM(u.Username)))))";
     internal async Task<bool> PermitidoAsync(SqlConnection cn,int uid,CancellationToken ct,SqlTransaction? tx=null)
     {
         return await cn.ExecuteScalarAsync<int>(new CommandDefinition(
             @"SELECT CASE WHEN EXISTS(SELECT 1 FROM dbo.Usuarios u
  JOIN dbo.Persona p ON p.PersonaID=u.PersonaID WHERE u.UsuarioID=@Uid AND "+
- UsuarioPermitidoSql+") THEN 1 ELSE 0 END;",new {Uid=uid,Usuarios},tx,5,cancellationToken:ct))==1;
+ UsuarioPermitidoSql+") THEN 1 ELSE 0 END;",new {Uid=uid,Usuarios,TodosUsuariosActivos},tx,5,cancellationToken:ct))==1;
     }
 
     public sealed class Registro
@@ -204,7 +218,7 @@ SELECT 1;",
         try
         {
             using var plazo=new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            await using var cn=await AbrirTestAsync(plazo.Token);
+            await using var cn=await AbrirEntornoAsync(plazo.Token);
             if(cn==null)return;
             await cn.ExecuteAsync(new CommandDefinition(@"
 UPDATE dbo.NSQ_PushDispositivos SET RevocadoUtc=SYSUTCDATETIME()

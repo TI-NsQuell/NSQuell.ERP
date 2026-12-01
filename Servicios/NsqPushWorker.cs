@@ -16,7 +16,7 @@ public sealed class NsqPushWorker : BackgroundService
     { _push=push; _logger=logger; }
 
     // Mismas referencias personales/globales de la campana. Los avisos de
-    // empresa se excluyen de este piloto hasta certificar su membresía en SQL.
+    // empresa se excluyen hasta certificar su membresía persistente en SQL.
     private const string Visible=@"n.FechaEliminacion IS NULL AND n.EsArchivada=0
  AND n.FechaExpiracion>SYSUTCDATETIME()
  AND (n.UsuarioId=d.UsuarioID OR (n.UsuarioId IS NULL AND n.EmpresaId IS NULL
@@ -77,7 +77,7 @@ public sealed class NsqPushWorker : BackgroundService
             {
                 if(_push.Configurado)
                 {
-                    await using var cn=await _push.AbrirTestAsync(stoppingToken);
+                    await using var cn=await _push.AbrirEntornoAsync(stoppingToken);
                     if(cn!=null)
                     {
                         if(publicKey!=_push.PublicKey||privateKey!=_push.PrivateKey)
@@ -100,7 +100,7 @@ public sealed class NsqPushWorker : BackgroundService
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception ex)
             {
-                _logger.LogWarning("Ciclo Push TEST incompleto ({Tipo}).",ex.GetType().Name);
+                _logger.LogWarning("Ciclo Push {Ambiente} incompleto ({Tipo}).",_push.Ambiente,ex.GetType().Name);
             }
             try{await Task.Delay(TimeSpan.FromSeconds(20),stoppingToken);}
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
@@ -116,7 +116,7 @@ SET XACT_ABORT ON;
 BEGIN TRY
  BEGIN TRAN;
  DECLARE @Lock int;
- EXEC @Lock=sys.sp_getapplock @Resource=N'NSQ_PUSH_TEST_ENCOLAR',@LockMode=N'Exclusive',
+ EXEC @Lock=sys.sp_getapplock @Resource=N'NSQ_PUSH_ENCOLAR',@LockMode=N'Exclusive',
  @LockOwner=N'Transaction',@LockTimeout=1000;
  IF @Lock<0 BEGIN ROLLBACK; RETURN; END;
  UPDATE dbo.NSQ_PushEntregas SET Estado=3,UltimoCodigo=N'VENCIDA'
@@ -142,7 +142,7 @@ BEGIN CATCH
  IF XACT_STATE()<>0 ROLLBACK;
  THROW;
 END CATCH;";
-        await cn.ExecuteAsync(new CommandDefinition(sql,new {_push.Usuarios},commandTimeout:15,cancellationToken:ct));
+        await cn.ExecuteAsync(new CommandDefinition(sql,new {_push.Usuarios,_push.TodosUsuariosActivos},commandTimeout:15,cancellationToken:ct));
     }
 
     private async Task<Trabajo?> TomarAsync(SqlConnection cn,CancellationToken ct)
@@ -175,7 +175,7 @@ SELECT d.Datos,CONVERT(int,DATEDIFF(second,SYSUTCDATETIME(),
  JOIN dbo.Notificaciones n ON n.Id=q.NotificacionID
  WHERE q.EntregaID=@EntregaID AND q.Lease=@Lease AND q.Estado=1
  AND q.VenceUtc>SYSUTCDATETIME() AND "+Vigente+" AND "+Visible+";",
-            new {t.EntregaID,t.Lease,_push.Usuarios},commandTimeout:10,cancellationToken:ct));
+            new {t.EntregaID,t.Lease,_push.Usuarios,_push.TodosUsuariosActivos},commandTimeout:10,cancellationToken:ct));
         if(datos==null||datos.TTL<=0)
         {await FinalizarAsync(cn,t,3,"NO_VIGENTE",0,false,ct);return;}
 
@@ -185,7 +185,7 @@ SELECT d.Datos,CONVERT(int,DATEDIFF(second,SYSUTCDATETIME(),
         {
             // Puede faltar el anillo de claves de IIS; no borrar suscripciones por ello.
             await FinalizarAsync(cn,t,4,"DATOS_NO_DISPONIBLES",0,false,ct);
-            _logger.LogWarning("Push TEST: no se pudo abrir una suscripción protegida. Revisar claves de Data Protection.");
+            _logger.LogWarning("Push {Ambiente}: no se pudo abrir una suscripción protegida. Revisar claves de Data Protection.",_push.Ambiente);
             return;
         }
         var sub=new PushSubscription{Endpoint=s.Endpoint,Keys=new Dictionary<string,string>()};

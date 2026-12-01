@@ -1,4 +1,4 @@
-/* NSQ: Web Push para el piloto HTTPS de TEST; fallback local en otros orígenes.
+/* NSQ: Web Push para los dos dominios HTTPS autorizados; fallback local en otros orígenes.
    Sin información de clientes, partes, OF ni mensajes en localStorage/toasts. */
 (function () {
     'use strict';
@@ -23,15 +23,18 @@
     const recovery = 'Abre los permisos del sitio desde el icono situado a la izquierda de la dirección del navegador, permite Notificaciones y vuelve al ERP. En el celular, revisa también los permisos de la aplicación o del navegador en Ajustes.';
     let lastMessage = '';
     const hostTest = location.protocol === 'https:' && location.hostname === 'erpnsqt.nsgroup.com.mx';
+    const hostProd = location.protocol === 'https:' && location.hostname === 'erp.quell.nsgroup.com.mx';
+    const hostErp = hostTest || hostProd;
     const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const instalado = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-    const deviceKey = 'nsq.push.test.device.v1';
-    const ownerKey = 'nsq.push.test.owner.v1';
+    const pushNamespace = hostProd ? 'nsq.push.prod' : 'nsq.push.test';
+    const deviceKey = pushNamespace + '.device.v1';
+    const ownerKey = pushNamespace + '.owner.v1';
     let pushMode = false, pushReady = false, config = null;
     let pushReg = null, pushSub = null, renovar = false;
     let permisoAnterior = null;
-    let loading = hostTest;
+    let loading = hostErp;
     let lastSync = 0;
     const supportsPush = window.isSecureContext && 'Notification' in window &&
         'serviceWorker' in navigator && 'PushManager' in window;
@@ -124,7 +127,7 @@
     }
 
     async function syncPush(force) {
-        if(!hostTest||!config?.disponible||!storageOk||!sessionValid)return;
+        if(!hostErp||!config?.disponible||!storageOk||!sessionValid)return;
         if(!force && Date.now()-lastSync<300000)return;
         const token=deviceToken(false);
         if(!token)return;
@@ -146,7 +149,7 @@
     }
 
     async function initPush() {
-        if(!hostTest){loading=false;return;}
+        if(!hostErp){loading=false;return;}
         try {
             config=await pushRequest(panel.dataset.pushConfig);
             pushMode=!!config.habilitado;

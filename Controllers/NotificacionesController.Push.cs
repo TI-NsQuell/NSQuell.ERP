@@ -5,8 +5,9 @@ namespace ERP.NSQuell.Controllers;
 
 public partial class NotificacionesController
 {
-    private bool OrigenPushTest() => Request.IsHttps && (Request.Host.Port is null or 443) &&
-        Request.Host.Host.Equals(NsqPushService.HostTest,StringComparison.OrdinalIgnoreCase);
+    private bool OrigenPush(NsqPushService push) => Request.IsHttps &&
+        (Request.Host.Port is null or 443) &&
+        Request.Host.Host.Equals(push.HostErp,StringComparison.OrdinalIgnoreCase);
 
     private bool IdentidadPush(int? esperado,out int uid,out Guid sesion)
     {
@@ -21,9 +22,9 @@ public partial class NotificacionesController
     [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
     public async Task<IActionResult> PushConfig([FromServices] NsqPushService push,CancellationToken ct)
     {
-        if(!OrigenPushTest()||!push.Configurado)return Json(new {disponible=false,habilitado=false});
+        if(!OrigenPush(push)||!push.Configurado)return Json(new {disponible=false,habilitado=false});
         if(!IdentidadPush(null,out var uid,out _))return Unauthorized();
-        await using var cn=await push.AbrirTestAsync(ct);
+        await using var cn=await push.AbrirEntornoAsync(ct);
         if(cn==null)return Json(new {disponible=false,habilitado=false});
         var permitido=await push.PermitidoAsync(cn,uid,ct);
         return Json(new {disponible=true,habilitado=permitido,publicKey=permitido?push.PublicKey:null,usuarioId=uid});
@@ -35,10 +36,10 @@ public partial class NotificacionesController
     public async Task<IActionResult> PushEstado([FromBody] NsqPushService.Estado r,
         [FromServices] NsqPushService push,CancellationToken ct)
     {
-        if(!OrigenPushTest())return NotFound();
+        if(!OrigenPush(push))return NotFound();
         if(r==null||!ModelState.IsValid||!NsqPushService.TokenValido(r.Token))return BadRequest();
         if(!IdentidadPush(r.UsuarioEsperado,out var uid,out var sesion))return Unauthorized();
-        await using var cn=await push.AbrirTestAsync(ct);
+        await using var cn=await push.AbrirEntornoAsync(ct);
         if(cn==null)return StatusCode(503);
         var estado=await push.EstadoAsync(cn,uid,sesion,r,ct);
         return Json(new {activo=estado.Activo&&await push.PermitidoAsync(cn,uid,ct),renovar=estado.Renovar});
@@ -50,13 +51,13 @@ public partial class NotificacionesController
     public async Task<IActionResult> PushRegistrar([FromBody] NsqPushService.Registro r,
         [FromServices] NsqPushService push,CancellationToken ct)
     {
-        if(!OrigenPushTest())return NotFound();
+        if(!OrigenPush(push))return NotFound();
         if(r==null||!ModelState.IsValid||!NsqPushService.TokenValido(r.Token)||
             !NsqPushService.EndpointValido(r.Endpoint)||
             !NsqPushService.Base64Valida(r.P256dh,65,true)||!NsqPushService.Base64Valida(r.Auth,16))
             return BadRequest();
         if(!IdentidadPush(r.UsuarioEsperado,out var uid,out var sesion))return Unauthorized();
-        await using var cn=await push.AbrirTestAsync(ct);
+        await using var cn=await push.AbrirEntornoAsync(ct);
         if(cn==null)return StatusCode(503);
         if(!await push.PermitidoAsync(cn,uid,ct))return Forbid();
         if(!await push.RegistrarAsync(cn,uid,sesion,r,ct))
