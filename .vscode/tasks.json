@@ -3,8 +3,8 @@
   "tasks": [
     {
       "label": "ERP: Empaquetar y enviar a TEST",
-      "type": "shell",
-      "command": "powershell.exe",
+      "type": "process",
+      "command": "${env:SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       "args": [
         "-NoProfile",
         "-ExecutionPolicy",
