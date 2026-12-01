@@ -263,8 +263,9 @@ if ([string]::IsNullOrWhiteSpace($pub) -and [string]::IsNullOrWhiteSpace($priv))
     $cp=New-Object System.Security.Cryptography.CngKeyCreationParameters
     $cp.ExportPolicy=[System.Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
     $key=[System.Security.Cryptography.CngKey]::Create(
-        [System.Security.Cryptography.CngAlgorithm]::ECDsaP256,$null,$cp)
+        [System.Security.Cryptography.CngAlgorithm]::ECDsaP256,[System.Management.Automation.Language.NullString]::Value,$cp)
     try {
+        if (-not $key.IsEphemeral) {throw 'CNG no creo una clave efimera. No se modifico el archivo.'}
         $blob=$key.Export([System.Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
         if($blob.Length -ne 104 -or [BitConverter]::ToUInt32($blob,4) -ne 32) {
             throw 'Formato P-256 inesperado. No se modifico el archivo.'
