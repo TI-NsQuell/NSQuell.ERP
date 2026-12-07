@@ -130,7 +130,7 @@ OUTPUT inserted.CorreoID,inserted.Intentos,inserted.Contenido;
             await using(var vigente=new SqlCommand("""
 SELECT CASE
  WHEN NOT EXISTS(SELECT 1 FROM dbo.Usuarios WHERE UsuarioID=@UsuarioID AND Activo=1) THEN 0
- WHEN @Codigo=N'MP_STOCK_ALERTA_V2' THEN CASE WHEN EXISTS(SELECT 1 FROM dbo.NSQ_StockAlertasMP WHERE Activa=1 AND CONCAT(N'STOCK:',AlertaID)=@Referencia) THEN 1 ELSE 0 END
+ WHEN @Codigo=N'MP_STOCK_ALERTA_V2' THEN CASE WHEN EXISTS(SELECT 1 FROM dbo.NSQ_StockAlertasMP a WHERE a.Activa=1 AND CONCAT(N'STOCK:',a.AlertaID)=@Referencia AND EXISTS(SELECT 1 FROM dbo.Notificaciones n WHERE n.CodigoEvento=N'MP_STOCK_ALERTA_V1' AND n.IdOrigen=a.AlertaID AND n.FechaCreacion>DATEADD(DAY,-7,SYSDATETIME()) AND n.FechaEliminacion IS NULL)) THEN 1 ELSE 0 END
  WHEN @Codigo=N'PROD_RECEPCION_MP' THEN CASE WHEN EXISTS(SELECT 1 FROM dbo.Produccion_RecepcionMateriales WHERE Activo=1 AND EstadoRecepcion=N'PENDIENTE' AND FechaEntregaAlmacen>DATEADD(DAY,-7,SYSDATETIME()) AND CONCAT(N'RECEPCION_MP:',MovimientoAlmacenID)=@Referencia) THEN 1 ELSE 0 END
  WHEN @Codigo=N'PROD_RECEPCION_PURGA' THEN CASE WHEN EXISTS(SELECT 1 FROM dbo.NSQ_AlmacenMP_Purgas WHERE Activo=1 AND FechaRecepcionProduccion IS NULL AND FechaEntrega>DATEADD(DAY,-7,SYSDATETIME()) AND CONCAT(N'RECEPCION_PURGA:',PurgaID)=@Referencia) THEN 1 ELSE 0 END
  ELSE 1 END;

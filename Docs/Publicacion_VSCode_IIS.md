@@ -18,3 +18,7 @@ El flujo no ha sido ejecutado en Windows/IIS desde el repositorio. No afirmar co
 
 ## Promocion de un paquete a PROD (actualizado)
 El paquete incluye ahora instalador PROD, configuradores independientes, mantenimiento de pool y SQL de produccion. No se recompila entre TEST y PROD: se prueba el paquete nuevo en TEST, luego se usa exactamente el mismo ID. La promocion exige marca INSTALLED de TEST y hashes actuales coincidentes para todos los archivos. El sitio autorizado es ERP NSQUELL, ruta C:\inetpub\ERP_NSQUELL, binding HTTPS erp.quell.nsgroup.com.mx y pool exclusivo. Antes de -Aplicar, contar con respaldo SQL y probar los flujos en TEST, en una ventana acordada. Invocar Instalar-ERP-PROD.ps1 sin parametros para prevalidar, luego -Aplicar -TestValidado -RespaldoSqlConfirmado. El respaldo de archivos PROD queda en C:\NSQ-Deploy\Backups\PROD\<id>; -Revertir restaura solo ese paquete. Los JSON y web.config se preservan. No promueve SQL ni datos, no ejecuta iisreset. Para habilitar Web Push PROD seguir Docs/Publicacion_WebPush_PROD.md. Las FK candidatas y otros cambios SQL no se aplican automaticamente.
+
+
+## Empaquetado con revision exacta
+Opcionalmente ejecutar Scripts/PowerShell/Empaquetar-ERP-TEST.ps1 -ConEnviar -CommitEsperado <SHA completo de 40 caracteres>. Si HEAD no coincide, aborta antes de crear el worktree o copiar archivos. Continúa el flujo existente de prevalidación e instalación TEST, y promoción del mismo paquete a PROD.

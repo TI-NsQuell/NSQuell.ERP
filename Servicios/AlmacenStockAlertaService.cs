@@ -26,7 +26,7 @@ FROM dbo.NSQ_CorreoSalida q INNER JOIN dbo.NSQ_StockAlertasMP a
 WHERE a.Activa=0 AND q.Estado IN(N'PENDIENTE',N'REINTENTO',N'BLOQUEADO') AND q.CodigoEvento=N'MP_STOCK_ALERTA_V2';
 """,cn))await cmd.ExecuteNonQueryAsync(ct);
             var avisos=new List<(int ID,string Titulo,string Mensaje,string Url)>();
-            await using(var cmd=new SqlCommand("SELECT AlertaID,Titulo,Mensaje,UrlDestino FROM dbo.NSQ_StockAlertasMP WHERE Activa=1 AND MaterialID IS NOT NULL AND CorreoEncolado IS NULL ORDER BY AlertaID;",cn))
+            await using(var cmd=new SqlCommand("SELECT a.AlertaID,a.Titulo,a.Mensaje,a.UrlDestino FROM dbo.NSQ_StockAlertasMP a WHERE a.Activa=1 AND a.MaterialID IS NOT NULL AND a.CorreoEncolado IS NULL AND EXISTS(SELECT 1 FROM dbo.Notificaciones n WHERE n.CodigoEvento=N'MP_STOCK_ALERTA_V1' AND n.IdOrigen=a.AlertaID AND n.FechaCreacion>DATEADD(DAY,-7,SYSDATETIME()) AND n.FechaEliminacion IS NULL) ORDER BY a.AlertaID;",cn))
             {await using var rd=await cmd.ExecuteReaderAsync(ct);while(await rd.ReadAsync(ct))avisos.Add((Convert.ToInt32(rd[0]),Convert.ToString(rd[1])??"",Convert.ToString(rd[2])??"",Convert.ToString(rd[3])??""));}
             foreach(var a in avisos)
             {

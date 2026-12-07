@@ -58,7 +58,8 @@ namespace ERP.NSQuell.Controllers
         private IQueryable<Notificacion> QueryVisiblesPara(int uid, int? empresaId, DateTime ahoraUtc)
         {
             var q = _context.Notificaciones.AsNoTracking()
-                .Where(n => n.FechaEliminacion == null && !n.EsArchivada && n.FechaExpiracion > ahoraUtc)
+                .Where(n => n.FechaEliminacion == null && !n.EsArchivada && n.FechaExpiracion > ahoraUtc
+                    && n.FechaCreacion > ahoraUtc.AddDays(-7))
                 .Where(n => n.UsuarioId == uid
                     || (n.UsuarioId == null &&
                         ((n.EmpresaId == null &&
@@ -265,6 +266,7 @@ SELECT n.Id, @uid, {ahoraUtc}
 FROM dbo.Notificaciones AS n
 WHERE (@nid = 0 OR n.Id = @nid)
   AND n.FechaEliminacion IS NULL AND n.EsArchivada=0 AND n.FechaExpiracion > @ahora
+  AND n.FechaCreacion > DATEADD(DAY,-7,@ahora)
   AND (@operador=0 OR (n.UsuarioId=@uid AND n.Tipo=N'NSQ_OPERATIVO' AND n.UrlDestino LIKE N'/ProduccionOperador/Captura/%'))
   AND (n.UsuarioId = @uid
        OR (n.UsuarioId IS NULL AND (
@@ -317,7 +319,7 @@ WHERE (@nid = 0 OR n.Id = @nid)
                 UsuarioId = usuarioId,
                 EmpresaId = empresaId,
                 FechaCreacion = ahoraUtc,
-                FechaExpiracion = ahoraUtc.AddDays(30)
+                FechaExpiracion = ahoraUtc.AddDays(7)
             };
             _context.Notificaciones.Add(notif);
             await _context.SaveChangesAsync(cancellationToken);
