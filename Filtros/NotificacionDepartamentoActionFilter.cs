@@ -181,13 +181,19 @@ public sealed class NotificacionDepartamentoActionFilter : IAsyncActionFilter
             // El worker operativo publica pendientes reales y capturas confirmadas.
             // Evitar duplicar notificaciones por pulsaciones rutinarias del monitor.
             if (controller.Equals("ProduccionOperador", StringComparison.OrdinalIgnoreCase) &&
-                action.Equals("RegistrarHora", StringComparison.OrdinalIgnoreCase))
+                (action.Equals("RegistrarHora", StringComparison.OrdinalIgnoreCase) || action.Equals("SolicitarLiberacionCaja", StringComparison.OrdinalIgnoreCase)))
                 return;
             if (controller.Equals("Calidad", StringComparison.OrdinalIgnoreCase) &&
                 (action.StartsWith("RegistrarDisparoMonitoreo", StringComparison.OrdinalIgnoreCase) ||
                  action.StartsWith("ValidarConteoOperadorMonitoreo", StringComparison.OrdinalIgnoreCase) ||
                  action.StartsWith("ValidarScrapMonitoreo", StringComparison.OrdinalIgnoreCase) ||
-                 action.Equals("SincronizarMonitoreosCalidad", StringComparison.OrdinalIgnoreCase)))
+                 action.Equals("SincronizarMonitoreosCalidad", StringComparison.OrdinalIgnoreCase) ||
+                 action.StartsWith("AutorizarPrearranque", StringComparison.OrdinalIgnoreCase) ||
+                 action.StartsWith("DevolverPrearranque", StringComparison.OrdinalIgnoreCase) ||
+                 action.StartsWith("RegistrarPrimerasPiezas", StringComparison.OrdinalIgnoreCase) ||
+                 action.StartsWith("SolicitarAjustes", StringComparison.OrdinalIgnoreCase) ||
+                 action.StartsWith("LiberarProduccion", StringComparison.OrdinalIgnoreCase) ||
+                 action.Equals("ResolverCajaProduccion", StringComparison.OrdinalIgnoreCase)))
                 return;
 
             // Fallback: conserva cobertura departamental, pero nunca inventa

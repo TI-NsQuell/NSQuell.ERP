@@ -764,7 +764,7 @@
             {
                 @foreach (var caja in cajas.OrderByDescending(x => x.CajaProduccionID))
                 {
-                    <article class="border @caja.EstadoBordeClase rounded-4 p-3 mb-3 bg-white">
+                    <article id="nsq-caja-@caja.CajaProduccionID" class="border @caja.EstadoBordeClase rounded-4 p-3 mb-3 bg-white">
                         <div class="d-flex justify-content-between align-items-start gap-3 flex-wrap mb-3">
                             <div>
                                 <h3 class="h5 mb-1 fw-bold">

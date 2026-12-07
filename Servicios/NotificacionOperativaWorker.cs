@@ -50,6 +50,27 @@ public sealed class NotificacionOperativaWorker : BackgroundService
         public TimeSpan HoraInicio {get;set;}
         public TimeSpan HoraFin {get;set;}
     }
+    private sealed class Recepcion
+    {
+        public int Origen {get;set;}
+        public int Programa {get;set;}
+        public string Tipo {get;set;}="";
+        public string Orden {get;set;}="";
+        public string Maquina {get;set;}="";
+        public decimal Cantidad {get;set;}
+    }
+    private sealed class CajaPendiente
+    {
+        public int CajaID {get;set;}
+        public int InspeccionID {get;set;}
+        public int Programa {get;set;}
+        public int Ejecucion {get;set;}
+        public int EstadoCajaID {get;set;}
+        public string EstatusCalidad {get;set;}="";
+        public string Orden {get;set;}="";
+        public string Maquina {get;set;}="";
+        public string Folio {get;set;}="";
+    }
     private sealed class Asignacion
     {
         public int ProgramaProduccionID {get;set;}
@@ -181,7 +202,14 @@ WHERE e.Activo=1 AND e.EstatusID IN(2,3,4,5)
                 };
                 if(ci!=null && clave.Length>0)
                 {
-                    var url=area=="CALIDAD" ? $"/Calidad/Detalle/{ci.InspeccionID}#liberacion" : centro;
+                    var pasoClave=clave switch {
+                        "PREARRANQUE_DEVUELTO"=>"CHECKLIST_ARRANQUE",
+                        "ARRANQUE_AUTORIZADO"=>"CONFIGURACION_CORRIDA",
+                        "SERIE"=>"INICIO_SERIE",
+                        _=>null
+                    };
+                    var url=area=="CALIDAD" ? $"/Calidad/Detalle/{ci.InspeccionID}#liberacion" :
+                        centro+(pasoClave==null?"":"&accionClave="+pasoClave);
                     avisos.Add(new("NSQ_PEND_"+clave,ci.InspeccionID,"Calidad_Inspecciones",area,
                         $"{titulo} · {contexto}",detalle,url,item.ProgramaProduccionID));
                 }
@@ -199,7 +227,7 @@ WHERE e.Activo=1 AND e.EstatusID IN(2,3,4,5)
                     if(paso!=null && paso.Estado!=AgendaOperativaEstadoPaso.Esperando)
                     {
                         var url=a.AreaResponsable=="CALIDAD" && ci!=null
-                            ? $"/Calidad/Detalle/{ci.InspeccionID}#cierre" : centro;
+                            ? $"/Calidad/Detalle/{ci.InspeccionID}#cierre" : centro+"&accionClave="+Uri.EscapeDataString(a.Clave);
                         avisos.Add(new("NSQ_PEND_AG_"+a.Clave,item.ProgramaProduccionID,"Planeacion_ProgramaProduccion",
                             a.AreaResponsable,$"{a.Titulo} · {contexto}",
                             $"Actividad pendiente de {a.AreaResponsableTexto}. Parte: {item.ParteTexto}. Revisa el paso operativo.",url,item.ProgramaProduccionID));
@@ -224,6 +252,79 @@ WHERE e.Activo=1 AND e.EstatusID IN(2,3,4,5)
                     $"Captura horaria pendiente · {contexto}{parejaTexto}",
                     $"Registra el bloque {inicio:dd/MM HH:mm}–{fin:HH:mm} en el Kiosko del Operador.",
                     $"/ProduccionOperador/Captura/{ejec}",item.ProgramaProduccionID));
+            }
+
+            // Almacén -> Producción. Usar las entregas reales, no el POST de la
+            // pantalla de almacén, ni confundir cantidad entregada con recibida.
+            var recepciones=await cn.QueryAsync<Recepcion>(new CommandDefinition(@"
+SELECT TRY_CONVERT(int,r.MovimientoAlmacenID) Origen,pp.ProgramaProduccionID Programa,
+ UPPER(r.TipoOrigen) Tipo,COALESCE(NULLIF(s.NumeroOFRecibida,N''),s.FolioSolicitud) Orden,
+ ISNULL(pp.MaquinaCodigo,N'') Maquina,MAX(ISNULL(r.CantidadEntregadaAlmacen,0)) Cantidad
+FROM dbo.Produccion_RecepcionMateriales r
+JOIN dbo.SolicitudesProduccion s ON s.SolicitudProduccionID=r.SolicitudProduccionID AND s.Activo=1 AND s.EstatusID<>99
+CROSS APPLY(SELECT TOP(1) p.ProgramaProduccionID,p.MaquinaCodigo
+ FROM dbo.Planeacion_ProgramaProduccion p
+ WHERE p.SolicitudProduccionID=s.SolicitudProduccionID AND p.Activo=1 AND p.EstatusID IN(1,2,3,4)
+ AND NOT EXISTS(SELECT 1 FROM dbo.Produccion_Ejecucion e WHERE e.ProgramaProduccionID=p.ProgramaProduccionID AND e.Activo=1 AND e.FechaFinReal IS NOT NULL)
+ ORDER BY p.FechaInicioProgramada,p.ProgramaProduccionID) pp
+WHERE r.Activo=1 AND r.EstadoRecepcion=N'PENDIENTE' AND r.TipoOrigen IN(N'MP',N'EMBALAJE')
+ AND TRY_CONVERT(int,r.MovimientoAlmacenID)>0
+GROUP BY r.MovimientoAlmacenID,pp.ProgramaProduccionID,r.TipoOrigen,s.NumeroOFRecibida,s.FolioSolicitud,pp.MaquinaCodigo
+UNION ALL
+SELECT TRY_CONVERT(int,p.PurgaID),pp.ProgramaProduccionID,N'PURGA',
+ COALESCE(NULLIF(s.NumeroOFRecibida,N''),s.FolioSolicitud),ISNULL(pp.MaquinaCodigo,N''),p.CantidadKg
+FROM dbo.NSQ_AlmacenMP_Purgas p
+JOIN dbo.AlmacenMP_Movimientos mm ON mm.MovimientoID=p.MovimientoID AND mm.Activo=1
+JOIN dbo.SolicitudesProduccion s ON s.SolicitudProduccionID=p.SolicitudProduccionID AND s.Activo=1 AND s.EstatusID<>99
+CROSS APPLY(SELECT TOP(1) p0.ProgramaProduccionID,p0.MaquinaCodigo
+ FROM dbo.Planeacion_ProgramaProduccion p0 WHERE p0.SolicitudProduccionID=s.SolicitudProduccionID
+ AND p0.Activo=1 AND p0.EstatusID IN(1,2,3,4)
+ AND NOT EXISTS(SELECT 1 FROM dbo.Produccion_Ejecucion e WHERE e.ProgramaProduccionID=p0.ProgramaProduccionID AND e.Activo=1 AND e.FechaFinReal IS NOT NULL)
+ ORDER BY p0.FechaInicioProgramada,p0.ProgramaProduccionID) pp
+WHERE p.Activo=1 AND p.FechaRecepcionProduccion IS NULL AND TRY_CONVERT(int,p.PurgaID)>0;",
+                commandTimeout:15,cancellationToken:ct));
+            foreach(var r in recepciones)
+            {
+                var tipo=r.Tipo=="MP"?"materia prima":r.Tipo=="PURGA"?"purga":"embalaje";
+                var unidad=r.Tipo=="EMBALAJE"?"unidades":"kg";
+                var destino=r.Tipo=="EMBALAJE"?"EMBALAJE":"MATERIAL";
+                avisos.Add(new("NSQ_PEND_RECEPCION_"+r.Tipo,r.Origen,
+                    r.Tipo=="PURGA"?"NSQ_AlmacenMP_Purgas":"Produccion_RecepcionMateriales","PRODUCCION",
+                    $"Recepción de {tipo} pendiente · {r.Orden} · Máquina {r.Maquina}",
+                    $"Almacén registró una entrega de {r.Cantidad:0.###} {unidad}. Confirma físicamente la recepción.",
+                    $"/Produccion/CalendarioOperativo?programaProduccionId={r.Programa}&accionClave={destino}",r.Programa));
+            }
+
+            // Cajas reales: Calidad recibe solo las que requieren su decisión.
+            // Después de liberar o devolver, Producción recibe la siguiente tarea.
+            var cajas=await cn.QueryAsync<CajaPendiente>(new CommandDefinition(@"
+SELECT TRY_CONVERT(int,pc.CajaProduccionID) CajaID,ci.InspeccionID,
+ ISNULL(pc.ProgramaProduccionID,ISNULL(ci.ProgramaProduccionID,0)) Programa,
+ pc.EjecucionProduccionID Ejecucion,ISNULL(pc.EstadoCajaID,1) EstadoCajaID,
+ UPPER(ISNULL(pc.EstatusCalidad,N'')) EstatusCalidad,
+ COALESCE(NULLIF(ci.OrdenTrabajo,N''),CONCAT(N'Programa ',ci.ProgramaProduccionID)) Orden,
+ ISNULL(ci.Maquina,N'') Maquina,
+ COALESCE(NULLIF(pc.FolioCaja,N''),CONVERT(nvarchar(100),pc.CajaProduccionID)) Folio
+FROM dbo.Produccion_Cajas pc
+CROSS APPLY(SELECT TOP(1) i.InspeccionID,i.ProgramaProduccionID,i.OrdenTrabajo,i.Maquina,i.Estado
+ FROM dbo.Calidad_Inspecciones i WHERE i.EjecucionProduccionID=pc.EjecucionProduccionID
+ AND ISNULL(i.ConfiguracionInvalidada,0)=0 ORDER BY i.InspeccionID DESC) ci
+WHERE pc.Activo=1 AND TRY_CONVERT(int,pc.CajaProduccionID)>0
+ AND ((pc.EstadoCajaID=2 AND ci.Estado<>N'CERRADA')
+ OR pc.EstadoCajaID=3 OR (pc.EstadoCajaID=1 AND UPPER(ISNULL(pc.EstatusCalidad,N''))=N'DEVUELTA'));",
+                commandTimeout:15,cancellationToken:ct));
+            foreach(var c in cajas)
+            {
+                var contexto=$"{c.Orden} · Máquina {c.Maquina}";
+                if(c.EstadoCajaID==2)
+                    avisos.Add(new("NSQ_PEND_CAJA_CALIDAD",c.CajaID,"Produccion_Cajas","CALIDAD",
+                        $"Caja pendiente de Calidad · {contexto}",$"Valida la caja {c.Folio}: liberar, devolver o enviar a GP12 según corresponda.",
+                        $"/Calidad/Detalle/{c.InspeccionID}?cajaId={c.CajaID}#cajas",c.Programa));
+                else
+                    avisos.Add(new(c.EstadoCajaID==3?"NSQ_PEND_CAJA_LIBERADA":"NSQ_PEND_CAJA_DEVUELTA",c.CajaID,"Produccion_Cajas","OPERADOR",
+                        $"{(c.EstadoCajaID==3?"Caja liberada por Calidad":"Caja devuelta por Calidad")} · {contexto}",
+                        $"Caja {c.Folio}. {(c.EstadoCajaID==3?"Continúa el movimiento autorizado de la caja.":"Consulta el motivo y registra la corrección correspondiente.")}",
+                        $"/ProduccionOperador/Captura/{c.Ejecucion}",c.Programa));
             }
 
             // La captura ya tiene un RegistroHoraID y vínculo real con Calidad,
@@ -322,12 +423,12 @@ VALUES(N'NSQ_OPERATIVO',@Titulo,@Mensaje,@Origen,@Tabla,@Usuario,NULL,
         if(operador && !supervisor) return false; // no sacar al operador de su kiosko
         return a.Area switch
         {
-            "CALIDAD"=>dept=="CALIDAD",
+            "CALIDAD"=>dept=="CALIDAD" || dept.StartsWith("CALIDAD ",StringComparison.Ordinal),
             "PRODUCCION"=>prod,
             "TECNICO_PRODUCCION"=>dept=="TECNICO DE PRODUCCION" || (prod && (supervisor || puesto.Contains("TECNIC"))),
             "SMED"=>dept=="SMED" || (prod && (supervisor || puesto.Contains("SMED"))),
             "SECADO"=>dept=="SECADO" || (prod && (supervisor || puesto.Contains("SECADO"))),
-            "ALMACEN" or "MATERIALES" or "EMBALAJE"=>dept=="ALMACEN" || dept=="ALMACEN MP" || dept=="EMBALAJE",
+            "ALMACEN" or "MATERIALES" or "EMBALAJE"=>dept=="ALMACEN" || dept=="ALMACEN MP" || dept=="EMBALAJE" || (prod && supervisor),
             "PLANEACION"=>dept=="PLANEACION",
             "MANTENIMIENTO"=>dept=="MANTENIMIENTO",
             _=>false

@@ -15,3 +15,7 @@ La campana y Web Push utilizan los mismos registros NSQ_OPERATIVO, con OF, máqu
 3. Confirmar los destinos: calendario abre el Centro Operativo de la OF; Kiosko recibe EjecucionProduccionID; Calidad abre detalle y la sección/monitoreo correspondiente.
 4. Probar el panel en 320, 390, 768 y escritorio, móvil iOS/Android y Edge/Chrome; permiso concedido/rechazado y cierre de pestaña. Validar contraste del modo oscuro en módulos críticos y ausencia de regresiones en claro.
 5. Validar primero ERP_TEST, sin conectar a ERP_PROD. Conservar el paquete anterior para reversión. No se requiere cambio de esquema para este worker.
+
+- Se incluyen entregas MP, purga y embalaje pendientes de recepción y cajas reales pendientes de Calidad, devueltas o liberadas. La URL selecciona la OF y, donde la vista expone la acción, abre ese paso; Calidad navega a su tarjeta de caja o monitoreo.
+- Los enlaces de avisos nativos se reanudan tras login normal. El operador puro solo ve avisos operativos personales dirigidos a su Kiosko; el portal del chofer conserva sus restricciones.
+- HCC: los tres tiros se presentan verticalmente por cavidad en pantallas pequeñas. Pruebas visuales y de captura siguen siendo obligatorias.

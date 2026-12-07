@@ -2944,7 +2944,16 @@
             // de la ventana del calendario. El endpoint valida la sesión.
             const programaAviso = Number(new URLSearchParams(window.location.search).get('programaProduccionId') || 0);
             if (Number.isSafeInteger(programaAviso) && programaAviso > 0) {
-                setTimeout(() => centroCargar(programaAviso, null, true), 0);
+                setTimeout(async () => {
+                    await centroCargar(programaAviso, null, true);
+                    const accionAviso = new URLSearchParams(window.location.search).get('accionClave');
+                    if (!accionAviso || !centroContenido) return;
+                    const enlace = Array.from(centroContenido.querySelectorAll('[data-nsq-operativa-accion]'))
+                        .find(a => a.dataset.accionClave === accionAviso && a.getAttribute('href'));
+                    // Nunca inventar rutas ni habilitar permisos. Si el paso ya
+                    // cambió, queda visible el Centro Operativo actualizado.
+                    if (enlace) await centroCargarContenido(enlace.getAttribute('href'), enlace.dataset.accionTitulo || enlace.textContent?.trim() || 'Atender');
+                }, 0);
             }
 
             async function centroCargarContenido(url, titulo) {
