@@ -131,6 +131,7 @@ builder.Services.AddScoped<ServicioNotificaciones>();
 builder.Services.AddDataProtection();
 builder.Services.AddSingleton<NsqPushService>();
 builder.Services.AddHostedService<NsqPushWorker>();
+builder.Services.AddHostedService<NotificacionOperativaWorker>();
 
 // NSQ_NOTIFICACIONES_CORREO_V10
 builder.Services.AddScoped<NotificacionCorreoErpService>();
@@ -638,7 +639,20 @@ WHERE u.UsuarioID=@UsuarioID
         var esControladorOperador = rutaOperador.StartsWithSegments("/ProduccionOperador");
         var esLogoutOperador = rutaOperador.StartsWithSegments("/Login/Logout");
 
-        if (!esControladorOperador && !esLogoutOperador)
+        // El operador conserva el portal cerrado. Solo se permiten las APIs de
+        // su campana personal y el destino autenticado; nunca Crear avisos.
+        var esAvisoOperador = esGetOHeadOperador
+            ? rutaOperador.StartsWithSegments("/Notificaciones/Contar") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/Listar") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/Escritorio") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/PushConfig") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/Abrir")
+            : HttpMethods.IsPost(metodoOperador) && (
+              rutaOperador.StartsWithSegments("/Notificaciones/MarcarLeida") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/MarcarTodasLeidas") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/PushEstado") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/PushRegistrar"));
+        if (!esControladorOperador && !esLogoutOperador && !esAvisoOperador)
         {
             if (esGetOHeadOperador)
                 context.Response.Redirect("/ProduccionOperador/Index");

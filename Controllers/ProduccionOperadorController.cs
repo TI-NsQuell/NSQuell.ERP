@@ -6915,7 +6915,7 @@ WHERE e.EjecucionProduccionID=@EjecucionProduccionID
             vm.HoraInicioSugerida = inicio;
             vm.HoraFinSugerida = fin;
         }
-        private async Task<List<ProduccionCapturaHoraFilaVm>> ObtenerFilasCapturaHoraAsync(
+        internal static async Task<List<ProduccionCapturaHoraFilaVm>> ObtenerFilasCapturaHoraAsync(
                int ejecucionProduccionId,
                int programaProduccionId,
                SqlConnection cn,

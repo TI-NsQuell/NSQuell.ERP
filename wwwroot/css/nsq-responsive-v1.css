@@ -51,3 +51,5 @@ html[data-nsq-theme="dark"] .global-render-host .quality-detail-page :is(.qualit
 .top-navbar #notifDropdown .notif-main{min-width:0;flex:1}
 .top-navbar #notifDropdown .notif-actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
 html[data-nsq-theme="dark"] .top-navbar #notifDropdown .notif-actions a{color:#ffb86b!important}
+
+.nsq-navbar-chofer .quick-actions-navbar{display:none!important}

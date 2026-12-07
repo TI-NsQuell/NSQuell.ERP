@@ -807,6 +807,10 @@
             }
 
             activarTab(tabInicial, false);
+            const monitoreoAviso = Number(new URLSearchParams(window.location.search).get('monitoreoId') || 0);
+            if (tabInicial === 'monitoreo' && Number.isSafeInteger(monitoreoAviso) && monitoreoAviso > 0) {
+                window.setTimeout(() => document.getElementById('nsq-monitoreo-' + monitoreoAviso)?.scrollIntoView({ block: 'start' }), 150);
+            }
 
             page.querySelectorAll('form[data-confirm]').forEach(function (form) {
                 if (form.dataset.confirmInitialized === 'true') return;

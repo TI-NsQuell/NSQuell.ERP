@@ -852,7 +852,7 @@
 .top-navbar #notifDropdown .notif-actions a{color:var(--nsq-orange,#e97600)!important}
 </style>
 <link rel="stylesheet" href="~/css/nsq-responsive-v1.css" asp-append-version="true" />
-<nav class="top-navbar @(plnEsModulo ? "top-navbar--planeacion" : string.Empty) @(esKioscoCerrado ? "top-navbar--operador" : string.Empty)" role="navigation" aria-label="Navegación principal">
+<nav class="top-navbar @(plnEsModulo ? "top-navbar--planeacion" : string.Empty) @(esKioscoCerrado ? "top-navbar--operador" : string.Empty) @(esChoferKiosco ? "nsq-navbar-chofer" : string.Empty)" role="navigation" aria-label="Navegación principal">
     <div class="navbar-content">
         <div class="navbar-left">
             <a href="@navbarHomeUrl" class="navbar-brand">
@@ -1000,7 +1000,7 @@
     </div>
 </nav>
 
-@if (!esKioscoCerrado && User.Identity?.IsAuthenticated == true && escritorioUsuario > 0)
+@if (!esChoferKiosco && User.Identity?.IsAuthenticated == true && escritorioUsuario > 0)
 {
     <aside id="nsqNotifOnboarding" class="nsq-notif-onboarding"
            aria-labelledby="nsqNotifOnboardingTitle" hidden>

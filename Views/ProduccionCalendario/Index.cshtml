@@ -2940,6 +2940,13 @@
                 }
             }
 
+            // Acceso desde notificaciones, incluso cuando el bloque queda fuera
+            // de la ventana del calendario. El endpoint valida la sesión.
+            const programaAviso = Number(new URLSearchParams(window.location.search).get('programaProduccionId') || 0);
+            if (Number.isSafeInteger(programaAviso) && programaAviso > 0) {
+                setTimeout(() => centroCargar(programaAviso, null, true), 0);
+            }
+
             async function centroCargarContenido(url, titulo) {
                 const cuerpo = centroMostrarVistaAccion(titulo);
                 if (!cuerpo || !url) return;
