@@ -27,6 +27,7 @@ public sealed class ProduccionRecepcionCorreoWorker : BackgroundService
     private async Task RevisarAsync(CancellationToken ct)
     {
         using var scope=_scopes.CreateScope();var correo=scope.ServiceProvider.GetRequiredService<NotificacionCorreoErpService>();
+        if(!await correo.CorreoHabilitadoAsync()) return;
         var queue=scope.ServiceProvider.GetRequiredService<ICorreoErpBackgroundQueue>();
         await using var cn=new SqlConnection(_cs);await cn.OpenAsync(ct);
         var filas=new List<(string Clave,string Codigo,string OF,string Material,decimal Kg,int Programa)>();
@@ -41,6 +42,7 @@ public sealed class ProduccionRecepcionCorreoWorker : BackgroundService
  INNER JOIN dbo.SolicitudesProduccion s ON s.SolicitudProduccionID=r.SolicitudProduccionID AND s.Activo=1 AND s.EstatusID<>99
  INNER JOIN dbo.Planeacion_ProgramaProduccion pp ON pp.SolicitudProduccionID=s.SolicitudProduccionID AND pp.Activo=1 AND pp.EstatusID IN(1,2,3,4) AND NOT EXISTS(SELECT 1 FROM dbo.Produccion_Ejecucion e WHERE e.ProgramaProduccionID=pp.ProgramaProduccionID AND e.Activo=1 AND e.FechaFinReal IS NOT NULL)
  WHERE r.Activo=1 AND r.TipoOrigen=N'MP' AND r.EstadoRecepcion=N'PENDIENTE'
+ AND r.FechaEntregaAlmacen>DATEADD(DAY,-7,SYSDATETIME())
  GROUP BY r.MovimientoAlmacenID,s.NumeroOFRecibida,s.FolioSolicitud,m.Codigo,m.Nombre
  UNION ALL
  SELECT CONCAT(N'RECEPCION_PURGA:',p.PurgaID),N'PROD_RECEPCION_PURGA',COALESCE(NULLIF(s.NumeroOFRecibida,N''),s.FolioSolicitud),
@@ -51,6 +53,7 @@ public sealed class ProduccionRecepcionCorreoWorker : BackgroundService
  INNER JOIN dbo.SolicitudesProduccion s ON s.SolicitudProduccionID=p.SolicitudProduccionID AND s.Activo=1 AND s.EstatusID<>99
  INNER JOIN dbo.Planeacion_ProgramaProduccion pp ON pp.SolicitudProduccionID=s.SolicitudProduccionID AND pp.Activo=1 AND pp.EstatusID IN(1,2,3,4) AND NOT EXISTS(SELECT 1 FROM dbo.Produccion_Ejecucion e WHERE e.ProgramaProduccionID=pp.ProgramaProduccionID AND e.Activo=1 AND e.FechaFinReal IS NOT NULL)
  WHERE p.Activo=1 AND p.FechaRecepcionProduccion IS NULL
+ AND p.FechaEntrega>DATEADD(DAY,-7,SYSDATETIME())
  GROUP BY p.PurgaID,s.NumeroOFRecibida,s.FolioSolicitud,m.Codigo,m.Nombre,p.CantidadKg
 )
 SELECT TOP(100) Clave,Codigo,NumeroOF,Material,Kg,Programa FROM Pendientes p
@@ -67,7 +70,7 @@ ORDER BY Clave;
             var purga=p.Codigo=="PROD_RECEPCION_PURGA";
             await queue.EnqueueAsync(new CorreoErpTrabajo(usuarios,$"Recepción {(purga?"de purga":"de MP")} pendiente · {p.OF}",
                 $"Almacén entregó {p.Kg:0.###} KG de {p.Material}. Producción debe confirmar lo recibido{(purga?"; esta purga es independiente de la cantidad de la OF":"")}. OF: {p.OF}.",
-                $"/Produccion/CalendarioOperativo?programaProduccionId={p.Programa}",p.Codigo,"Producción",false,"Recepcionar material",p.Clave),ct);
+                $"/Produccion/CalendarioOperativo?programaProduccionId={p.Programa}&accionClave=MATERIAL",p.Codigo,"Producción",false,"Recepcionar material",p.Clave),ct);
         }
     }
 }

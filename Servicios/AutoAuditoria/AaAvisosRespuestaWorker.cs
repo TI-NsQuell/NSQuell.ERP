@@ -31,7 +31,8 @@ public sealed class AaAvisosRespuestaWorker : BackgroundService
                     // Quick prefilter prevents this TEST worker from polling other databases.
                     var env=AaEntorno.From(_cfg,_environment);
                     var b=new SqlConnectionStringBuilder(cs);
-                    if(string.Equals(b.InitialCatalog,Db,StringComparison.OrdinalIgnoreCase))
+                    if(env.Prod && _cfg.GetValue("CorreoNotificaciones:Habilitado",true)
+                       && string.Equals(b.InitialCatalog,Db,StringComparison.OrdinalIgnoreCase))
                     {
                         for(int i=0;i<4&&!ct.IsCancellationRequested;i++)
                         {

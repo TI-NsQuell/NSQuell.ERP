@@ -30,6 +30,9 @@ public sealed class NotificacionCorreoErpService
         _logger = logger;
     }
 
+    internal async Task<bool> CorreoHabilitadoAsync() =>
+        _opciones.Habilitado && await _correo.ResolverModoCorreoAsync() == ModoCorreoErp.Produccion;
+
     public async Task<ServicioNotificaciones.ResultadoEnvio> EnviarAUsuariosAsync(
         IEnumerable<int> usuarioIds,
         string titulo,

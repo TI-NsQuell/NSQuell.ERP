@@ -19,7 +19,8 @@ public sealed class ProduccionBloqueoCorreoService
         string Titulo,
         string Mensaje,
         string UrlDestino,
-        DateTime FechaInicio);
+        DateTime FechaInicio,
+        DateTime FechaOrigen);
 
     private sealed record Seguimiento(
         string Clave,
@@ -39,6 +40,7 @@ public sealed class ProduccionBloqueoCorreoService
 
     public async Task ProcesarAsync(CancellationToken cancellationToken)
     {
+        if (!await _correoErp.CorreoHabilitadoAsync()) return;
         if (!await ExisteTablaSeguimientoAsync(cancellationToken))
         {
             _logger.LogWarning(
@@ -53,6 +55,13 @@ public sealed class ProduccionBloqueoCorreoService
         foreach (var bloqueo in bloqueos)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // FechaOrigen es estable: editar o reabrir una pantalla no reinicia
+            // la ventana de avisos de una ejecución antigua.
+            if (bloqueo.FechaOrigen <= ahora.AddDays(-7))
+            {
+                await VencerSeguimientoAsync(bloqueo.Clave, cancellationToken);
+                continue;
+            }
 
             var seguimiento = await ObtenerSeguimientoAsync(bloqueo.Clave, cancellationToken);
 
@@ -87,6 +96,7 @@ public sealed class ProduccionBloqueoCorreoService
         DateTime ahora,
         CancellationToken cancellationToken)
     {
+        if (bloqueo.FechaOrigen <= DateTime.Now.AddDays(-7)) return;
         var usuarios = await _correoErp.ObtenerUsuariosDepartamentoAsync(bloqueo.Departamento);
 
         string resultadoTexto;
@@ -102,10 +112,16 @@ public sealed class ProduccionBloqueoCorreoService
         }
         else
         {
-            var transcurridos = Math.Max(0, (int)Math.Floor((ahora - bloqueo.FechaInicio).TotalMinutes));
+            var duracion = ahora >= bloqueo.FechaInicio ? ahora - bloqueo.FechaInicio : TimeSpan.Zero;
+            var transcurridos = duracion.Days > 0
+                ? $"{duracion.Days} d {duracion.Hours} h {duracion.Minutes} min"
+                : $"{(int)duracion.TotalHours} h {duracion.Minutes} min";
             var mensaje =
-                $"{bloqueo.Mensaje} Tiempo acumulado del bloqueo: {transcurridos} minuto(s). " +
-                "Recibirás un recordatorio como máximo cada 4 horas mientras siga pendiente.";
+                $"{bloqueo.Mensaje}\n\n" +
+                $"Pendiente desde: {bloqueo.FechaInicio:dd/MM/yyyy HH:mm}\n" +
+                $"Tiempo transcurrido: {transcurridos}\n" +
+                $"Recordatorios hasta: {bloqueo.FechaOrigen.AddDays(7):dd/MM/yyyy HH:mm}\n" +
+                "Se enviará como máximo un recordatorio cada 4 horas mientras siga pendiente y dentro de su vigencia.";
 
             var res = await _correoErp.EnviarAUsuariosAsync(
                 usuarios,
@@ -115,7 +131,7 @@ public sealed class ProduccionBloqueoCorreoService
                 bloqueo.Codigo,
                 bloqueo.Departamento,
                 urgente: true,
-                textoBoton: "Atender bloqueo ahora");
+                textoBoton: bloqueo.Departamento == "Calidad" ? "Atender liberación en Calidad" : "Atender pendiente en Producción");
 
             fechaEnvio = res.Enviados > 0 && res.Errores == 0 ? ahora : null;
             resultadoTexto =
@@ -164,6 +180,8 @@ Base AS
         ISNULL(NULLIF(LTRIM(RTRIM(ci.MotivoDevolucion)),N''),N'') AS MotivoDevolucion,
         COALESCE(ci.FechaModificacion,ci.FechaNotificacionCalidad,ci.FechaCreacion,GETDATE()) AS FechaEstado,
         ci.FechaNotificacionCalidad,
+        e.ProgramaProduccionID,
+        origen.FechaOrigen,
         ur.FechaSolicitud AS FechaSolicitudReliberacion,
         CASE
             WHEN UPPER(LTRIM(RTRIM(ISNULL(ci.Estado,N''))))=N'PENDIENTE_RELIBERACION'
@@ -180,11 +198,25 @@ Base AS
             ELSE 0
         END AS ReliberacionConPiezas
     FROM dbo.Calidad_Inspecciones ci
+    INNER JOIN dbo.Produccion_Ejecucion e
+        ON e.EjecucionProduccionID=ci.EjecucionProduccionID
+    CROSS APPLY
+    (
+        SELECT MIN(f.Fecha) AS FechaOrigen
+        FROM (VALUES(e.FechaInicioReal),(ci.FechaNotificacionCalidad),(ci.FechaCreacion)) f(Fecha)
+    ) origen
     LEFT JOIN UltimaReliberacion ur
         ON ur.InspeccionID=ci.InspeccionID
        AND ur.rn=1
     WHERE ci.EjecucionProduccionID IS NOT NULL
       AND ci.EjecucionProduccionID>0
+      AND e.Activo=1 AND e.EstatusID IN(2,3,4)
+      AND e.FechaFinReal IS NULL AND e.FechaLiberacionMaquina IS NULL
+      AND ISNULL(ci.ConfiguracionInvalidada,0)=0
+      AND origen.FechaOrigen IS NOT NULL
+      AND NOT EXISTS(SELECT 1 FROM dbo.Calidad_Inspecciones nueva
+        WHERE nueva.EjecucionProduccionID=ci.EjecucionProduccionID
+          AND nueva.InspeccionID>ci.InspeccionID)
       AND UPPER(LTRIM(RTRIM(ISNULL(ci.Estado,N'')))) IN
       (
           N'PENDIENTE_PREARRANQUE',
@@ -198,6 +230,8 @@ SELECT
     InspeccionID,
     EjecucionProduccionID,
     ChecklistArranqueID,
+    ProgramaProduccionID,
+    FechaOrigen,
     Estado,
     OrdenTrabajo,
     NumeroParte,
@@ -240,6 +274,8 @@ FROM Base;
             var motivo = rd["MotivoDevolucion"]?.ToString()?.Trim() ?? string.Empty;
             var departamento = rd["DepartamentoResponsable"]?.ToString()?.Trim() ?? string.Empty;
             var fechaInicio = Convert.ToDateTime(rd["FechaInicioBloqueo"]);
+            var fechaOrigen = Convert.ToDateTime(rd["FechaOrigen"]);
+            var programaId = rd["ProgramaProduccionID"] == DBNull.Value ? 0 : Convert.ToInt32(rd["ProgramaProduccionID"]);
 
             var responsableCalidad = departamento.Equals("Calidad", StringComparison.OrdinalIgnoreCase);
 
@@ -251,7 +287,10 @@ FROM Base;
                     => $"/Produccion/ChecklistFormato/{checklistArranqueId.Value}",
 
                 _ when responsableCalidad
-                    => $"/Calidad/Detalle/{inspeccionId}",
+                    => $"/Calidad/Detalle/{inspeccionId}#liberacion",
+
+                _ when programaId > 0
+                    => $"/Produccion/CalendarioOperativo?programaProduccionId={programaId}&accionClave=PRIMERAS_PIEZAS",
 
                 _ => $"/Produccion/Detalle/{ejecucionId}"
             };
@@ -301,10 +340,11 @@ FROM Base;
                 EjecucionProduccionID: ejecucionId,
                 ChecklistArranqueID: checklistArranqueId,
                 Departamento: departamento,
-                Titulo: titulo,
+                Titulo: $"{titulo} · {maquina}",
                 Mensaje: mensaje,
                 UrlDestino: url,
-                FechaInicio: fechaInicio));
+                FechaInicio: fechaInicio,
+                FechaOrigen: fechaOrigen));
         }
 
         return salida;
@@ -435,6 +475,20 @@ WHERE ClaveBloqueo=@Clave
         cmd.Parameters.Add("@Proximo", SqlDbType.DateTime2).Value = proximo;
         cmd.Parameters.Add("@Resultado", SqlDbType.NVarChar, 1000).Value = Recortar(resultado, 1000);
         await cmd.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private async Task VencerSeguimientoAsync(string clave, CancellationToken ct)
+    {
+        await using var cn = new SqlConnection(_connectionString);
+        await cn.OpenAsync(ct);
+        await using var cmd = new SqlCommand("""
+UPDATE dbo.NotificacionCorreoBloqueos
+SET Activo=0,FechaModificacion=SYSDATETIME(),
+    UltimoResultado=N'Vigencia de recordatorio vencida (7 dias). Pendiente operativo sin cerrar.'
+WHERE ClaveBloqueo=@Clave AND Activo=1;
+""",cn);
+        cmd.Parameters.Add("@Clave",SqlDbType.NVarChar,200).Value=clave;
+        await cmd.ExecuteNonQueryAsync(ct);
     }
 
     private async Task MarcarResueltosAsync(

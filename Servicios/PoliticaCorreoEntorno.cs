@@ -24,8 +24,10 @@ ELSE 0 END;
 """;
         await using var cmd=new SqlCommand(sql,cn){CommandTimeout=5};
         var valor=Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));
-        return valor==1?ModoCorreoErp.Test:
-            valor==2 && ambiente.IsProduction()?ModoCorreoErp.Produccion:ModoCorreoErp.Bloqueado;
+        // TEST no envia SMTP, tampoco al buzón de Sistemas. El entorno
+        // se identifica por la base real, no por el nombre del sitio ni JSON.
+        return valor==2 && ambiente.IsProduction()
+            ? ModoCorreoErp.Produccion : ModoCorreoErp.Bloqueado;
     }
 
     internal static string AsuntoTest(string asunto) =>

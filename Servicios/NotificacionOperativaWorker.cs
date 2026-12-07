@@ -37,6 +37,7 @@ public sealed class NotificacionOperativaWorker : BackgroundService
         public int EjecucionProduccionID {get;set;}
         public string Estado {get;set;}="";
         public bool ReliberacionConPiezas {get;set;}
+        public DateTime? FechaOrigen {get;set;}
     }
     private sealed class Captura
     {
@@ -159,6 +160,7 @@ WHERE u.Activo=1;",commandTimeout:10,cancellationToken:ct))).ToList();
             var inspecciones=(await cn.QueryAsync<Inspeccion>(new CommandDefinition(@"
 SELECT ci.InspeccionID,e.ProgramaProduccionID,e.EjecucionProduccionID,
  UPPER(LTRIM(RTRIM(ISNULL(ci.Estado,N'')))) Estado,
+ origen.FechaOrigen,
  CONVERT(bit,CASE WHEN rel.FechaSolicitud IS NOT NULL AND EXISTS(
  SELECT 1 FROM dbo.Calidad_PrimerasPiezasIntentos i
  WHERE i.InspeccionID=ci.InspeccionID AND ISNULL(i.Activo,1)=1
@@ -167,6 +169,8 @@ FROM dbo.Produccion_Ejecucion e
 CROSS APPLY(SELECT TOP(1) c.* FROM dbo.Calidad_Inspecciones c
  WHERE c.EjecucionProduccionID=e.EjecucionProduccionID
  ORDER BY c.InspeccionID DESC) ci
+CROSS APPLY(SELECT MIN(f.Fecha) FechaOrigen
+ FROM (VALUES(e.FechaInicioReal),(ci.FechaNotificacionCalidad),(ci.FechaCreacion)) f(Fecha)) origen
 OUTER APPLY(SELECT TOP(1) r.FechaSolicitud FROM dbo.Calidad_Reliberaciones r
  WHERE r.InspeccionID=ci.InspeccionID AND ISNULL(r.Activo,1)=1
  ORDER BY r.NumeroReliberacion DESC,r.ReliberacionID DESC) rel
@@ -200,7 +204,9 @@ WHERE e.Activo=1 AND e.EstatusID IN(2,3,4,5)
                     "PENDIENTE_RELIBERACION" => ("PIEZAS_RELIBERACION","TECNICO_PRODUCCION","Preparar reliberación","Producción debe presentar nuevas primeras piezas antes de la reliberación."),
                     _ => ("","","","")
                 };
-                if(ci!=null && clave.Length>0)
+                var origenPendiente=ci?.FechaOrigen ?? item.FechaInicioReal ?? item.FechaInicioProgramada;
+                var vigentePendiente=origenPendiente.HasValue && origenPendiente.Value>ahora.AddDays(-7);
+                if(vigentePendiente && ci!=null && clave.Length>0)
                 {
                     var pasoClave=clave switch {
                         "PREARRANQUE_DEVUELTO"=>"CHECKLIST_ARRANQUE",
@@ -217,7 +223,7 @@ WHERE e.Activo=1 AND e.EstatusID IN(2,3,4,5)
                 // La agenda ya calcula prerrequisitos, prioridades y dependencias.
                 // Excluir esperas sin acción y etapas de serie (sus horas se calculan abajo).
                 var a=item.AccionActual;
-                if(a!=null && a.EsEjecutable && a.Clave is not ("PRODUCCION" or "CAPTURAS")
+                if(vigentePendiente && a!=null && a.EsEjecutable && a.Clave is not ("PRODUCCION" or "CAPTURAS")
                     && (a.FechaDisponibleDesde ?? item.FechaInicioProgramada ?? ahora)<=ahora.AddMinutes(30)
                     && (ci==null || clave.Length==0 || a.AreaResponsable!=area)
                     && !(a.AreaResponsable=="CALIDAD" && (ci==null || clave.Length>0)))
@@ -246,6 +252,7 @@ WHERE e.Activo=1 AND e.EstatusID IN(2,3,4,5)
                 var inicio=fila.FechaProduccion.Date.Add(fila.HoraInicio);
                 var fin=fila.FechaProduccion.Date.Add(fila.HoraFin);
                 if(fin<=inicio) fin=fin.AddDays(1);
+                if(fin<=ahora.AddDays(-7)) continue;
                 var parejaTexto=item.EsLhRh && !string.IsNullOrWhiteSpace(item.ProduccionLhRh?.OFPareja)
                     ? $" / {item.ProduccionLhRh.OFPareja}" : "";
                 avisos.Add(new($"NSQ_PEND_HORA_{inicio:yyyyMMddHHmm}_{fin:yyyyMMddHHmm}",ejec,"Produccion_Ejecucion","OPERADOR",
@@ -268,6 +275,7 @@ CROSS APPLY(SELECT TOP(1) p.ProgramaProduccionID,p.MaquinaCodigo
  AND NOT EXISTS(SELECT 1 FROM dbo.Produccion_Ejecucion e WHERE e.ProgramaProduccionID=p.ProgramaProduccionID AND e.Activo=1 AND e.FechaFinReal IS NOT NULL)
  ORDER BY p.FechaInicioProgramada,p.ProgramaProduccionID) pp
 WHERE r.Activo=1 AND r.EstadoRecepcion=N'PENDIENTE' AND r.TipoOrigen IN(N'MP',N'EMBALAJE')
+ AND r.FechaEntregaAlmacen>DATEADD(DAY,-7,SYSDATETIME())
  AND TRY_CONVERT(int,r.MovimientoAlmacenID)>0
 GROUP BY r.MovimientoAlmacenID,pp.ProgramaProduccionID,r.TipoOrigen,s.NumeroOFRecibida,s.FolioSolicitud,pp.MaquinaCodigo
 UNION ALL
@@ -281,7 +289,8 @@ CROSS APPLY(SELECT TOP(1) p0.ProgramaProduccionID,p0.MaquinaCodigo
  AND p0.Activo=1 AND p0.EstatusID IN(1,2,3,4)
  AND NOT EXISTS(SELECT 1 FROM dbo.Produccion_Ejecucion e WHERE e.ProgramaProduccionID=p0.ProgramaProduccionID AND e.Activo=1 AND e.FechaFinReal IS NOT NULL)
  ORDER BY p0.FechaInicioProgramada,p0.ProgramaProduccionID) pp
-WHERE p.Activo=1 AND p.FechaRecepcionProduccion IS NULL AND TRY_CONVERT(int,p.PurgaID)>0;",
+WHERE p.Activo=1 AND p.FechaRecepcionProduccion IS NULL AND TRY_CONVERT(int,p.PurgaID)>0
+ AND p.FechaEntrega>DATEADD(DAY,-7,SYSDATETIME());",
                 commandTimeout:15,cancellationToken:ct));
             foreach(var r in recepciones)
             {
@@ -310,6 +319,7 @@ CROSS APPLY(SELECT TOP(1) i.InspeccionID,i.ProgramaProduccionID,i.OrdenTrabajo,i
  FROM dbo.Calidad_Inspecciones i WHERE i.EjecucionProduccionID=pc.EjecucionProduccionID
  AND ISNULL(i.ConfiguracionInvalidada,0)=0 ORDER BY i.InspeccionID DESC) ci
 WHERE pc.Activo=1 AND TRY_CONVERT(int,pc.CajaProduccionID)>0
+ AND COALESCE(pc.FechaSolicitudCalidad,pc.FechaFormacion,pc.FechaCreacion)>DATEADD(DAY,-7,SYSDATETIME())
  AND ((pc.EstadoCajaID=2 AND ci.Estado<>N'CERRADA')
  OR pc.EstadoCajaID=3 OR (pc.EstadoCajaID=1 AND UPPER(ISNULL(pc.EstatusCalidad,N''))=N'DEVUELTA'));",
                 commandTimeout:15,cancellationToken:ct));
@@ -385,7 +395,7 @@ IF NOT EXISTS(SELECT 1 FROM dbo.Notificaciones WITH(UPDLOCK,HOLDLOCK)
 INSERT dbo.Notificaciones(Tipo,Titulo,Mensaje,IdOrigen,TablaOrigen,UsuarioId,EmpresaId,
  FechaCreacion,FechaExpiracion,EsLeida,FechaEliminacion,EsArchivada,CodigoEvento,UrlDestino)
 VALUES(N'NSQ_OPERATIVO',@Titulo,@Mensaje,@Origen,@Tabla,@Usuario,NULL,
- SYSUTCDATETIME(),DATEADD(day,30,SYSUTCDATETIME()),0,NULL,0,@Codigo,@Url);",
+ SYSUTCDATETIME(),DATEADD(day,7,SYSUTCDATETIME()),0,NULL,0,@Codigo,@Url);",
                             new {Codigo=codigo,aviso.Origen,Usuario=u.UsuarioID,Titulo=Limitar(aviso.Titulo,200),
                                 Mensaje=Limitar(aviso.Mensaje,500),aviso.Tabla,aviso.Url},tx,commandTimeout:10,cancellationToken:ct));
                     }

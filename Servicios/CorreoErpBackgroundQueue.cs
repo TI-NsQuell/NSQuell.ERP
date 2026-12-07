@@ -31,10 +31,11 @@ public sealed class CorreoErpBackgroundQueue : ICorreoErpBackgroundQueue
     {
         try
         {
+            if (!_opciones.Habilitado) return false;
             var ids=trabajo.UsuarioIds.Where(x=>x>0).Distinct().OrderBy(x=>x).ToArray();if(ids.Length==0)return false;
             await using var cn=new SqlConnection(_cs);await cn.OpenAsync(ct);
             var modo=await PoliticaCorreoEntorno.LeerAsync(cn,_ambiente,ct);
-            if(modo==ModoCorreoErp.Bloqueado)return false;
+            if(modo!=ModoCorreoErp.Produccion)return false;
             // Varios usuarios con el mismo correo reciben una sola copia. Usuarios sin correo quedan visibles en la cola.
             var destino=new List<int>();
             var idsJson=JsonSerializer.Serialize(ids);
@@ -93,13 +94,26 @@ public sealed class CorreoErpBackgroundWorker : BackgroundService
     }
     private async Task<bool> ProcesarUnoAsync(CancellationToken ct)
     {
+        using var scope=_scopes.CreateScope();
+        var correo=scope.ServiceProvider.GetRequiredService<NotificacionCorreoErpService>();
+        if(!await correo.CorreoHabilitadoAsync()) return false;
         await using var cn=new SqlConnection(_cs);await cn.OpenAsync(ct);
+        // Caducidad de trabajos no entregados: no revivir una cola antigua.
+        await using(var vencidos=new SqlCommand("""
+UPDATE TOP (200) dbo.NSQ_CorreoSalida
+SET Estado=N'CANCELADO',UltimoResultado=N'Vigencia de correo vencida (7 dias); no modifica la operacion.',
+ Reserva=NULL,ReservaHasta=NULL
+WHERE Creado<=DATEADD(DAY,-7,SYSDATETIME())
+ AND (Estado IN(N'PENDIENTE',N'REINTENTO',N'BLOQUEADO')
+ OR (Estado=N'PROCESANDO' AND ReservaHasta<SYSDATETIME()));
+""",cn)){await vencidos.ExecuteNonQueryAsync(ct);}
         var lease=Guid.NewGuid();long id;int intentos;string contenido;
         await using(var cmd=new SqlCommand("""
 ;WITH siguiente AS(
  SELECT TOP(1)* FROM dbo.NSQ_CorreoSalida WITH(UPDLOCK,READPAST,ROWLOCK)
  WHERE ((Estado IN(N'PENDIENTE',N'REINTENTO',N'BLOQUEADO') AND ProximoIntento<=SYSDATETIME())
  OR (Estado=N'PROCESANDO' AND ReservaHasta<SYSDATETIME())) AND Intentos<8
+ AND Creado>DATEADD(DAY,-7,SYSDATETIME())
  ORDER BY ProximoIntento,CorreoID)
 UPDATE siguiente SET Estado=N'PROCESANDO',Reserva=@Lease,ReservaHasta=DATEADD(MINUTE,5,SYSDATETIME())
 OUTPUT inserted.CorreoID,inserted.Intentos,inserted.Contenido;
@@ -132,7 +146,6 @@ SELECT CASE
                     await cancelar.ExecuteNonQueryAsync(ct);return true;
                 }
             }
-            using var scope=_scopes.CreateScope();var correo=scope.ServiceProvider.GetRequiredService<NotificacionCorreoErpService>();
             var res=await correo.EnviarAUsuariosAsync(job.UsuarioIds,job.Titulo,job.Mensaje,job.UrlDestino,job.CodigoEvento,job.Departamento,job.Urgente,job.TextoBoton);
             enviado=res.Enviados>0&&res.Errores==0;
             var bloqueado=res.Errores==0&&!enviado;
