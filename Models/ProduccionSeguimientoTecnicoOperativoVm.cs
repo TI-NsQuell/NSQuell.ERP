@@ -9,6 +9,7 @@ public sealed class ProduccionSeguimientoTecnicoOperativoVm
     public DateTime FechaConsulta { get; set; } = DateTime.Now;
     public int ProgramaProduccionID { get; set; }
     public int? EjecucionProduccionID { get; set; }
+    public bool PuedeAbrirKiosko { get; set; }
     public string NumeroOF { get; set; } = string.Empty;
     public string NumeroParte { get; set; } = string.Empty;
     public string? ReferenciaSAP { get; set; }

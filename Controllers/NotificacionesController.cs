@@ -43,9 +43,21 @@ namespace ERP.NSQuell.Controllers
 
         // Los avisos personales son exclusivos de su destinatario.
         // Los avisos sin UsuarioId pueden ser globales o de empresa.
+        private bool OperadorPuro()
+        {
+            var puesto=HttpContext.Session.GetString("NSQ_PuestoProduccionPortal") ?? "";
+            var activo=HttpContext.Session.GetString("NSQ_ColaboradorActivoProduccionPortal")=="1";
+            var supervisor=activo && puesto.Contains("PRODUC",StringComparison.OrdinalIgnoreCase) &&
+                (puesto.Contains("AUXILIAR",StringComparison.OrdinalIgnoreCase) || puesto.Contains("ENCARGAD",StringComparison.OrdinalIgnoreCase));
+            var rol=HttpContext.Session.GetInt32("RolID") ??
+                (int.TryParse(User.FindFirst("RolID")?.Value,out var r)?r:0);
+            return !supervisor && ((activo && puesto.Contains("OPERADOR",StringComparison.OrdinalIgnoreCase)) ||
+                (rol==4 && string.IsNullOrWhiteSpace(puesto)));
+        }
+
         private IQueryable<Notificacion> QueryVisiblesPara(int uid, int? empresaId, DateTime ahoraUtc)
         {
-            return _context.Notificaciones.AsNoTracking()
+            var q = _context.Notificaciones.AsNoTracking()
                 .Where(n => n.FechaEliminacion == null && !n.EsArchivada && n.FechaExpiracion > ahoraUtc)
                 .Where(n => n.UsuarioId == uid
                     || (n.UsuarioId == null &&
@@ -55,6 +67,10 @@ namespace ERP.NSQuell.Controllers
                             (n.EmpresaId == empresaId ||
                              _context.NotificacionEmpresas.Any(ne =>
                                  ne.NotificacionId == n.Id && ne.EmpresaId == empresaId))))));
+            // El nuevo acceso a campana no abre el resto del ERP al operador puro.
+            if (OperadorPuro()) q=q.Where(n=>n.UsuarioId==uid && n.Tipo=="NSQ_OPERATIVO" &&
+                n.UrlDestino!=null && n.UrlDestino.StartsWith("/ProduccionOperador/Captura/"));
+            return q;
         }
 
         [HttpGet("Contar")]
@@ -130,6 +146,9 @@ namespace ERP.NSQuell.Controllers
             var (usuarioId, empresaId) = GetIds();
             if (usuarioId is not int uid) return Unauthorized();
             if (!await _context.Usuarios.AsNoTracking().AnyAsync(u => u.UsuarioID == uid && u.Activo, cancellationToken)) return Forbid();
+            if (HttpContext.Session.GetInt32("UsuarioID") is not > 0 &&
+                HttpContext.Session.GetInt32("UsuarioId") is not > 0)
+                return RedirectToAction("Login","Login",new {returnUrl="/Notificaciones/Abrir?id="+id});
             var aviso = await QueryVisiblesPara(uid, empresaId, DateTime.UtcNow)
                 .Where(n => n.Id == id).Select(n => new { n.UrlDestino }).SingleOrDefaultAsync(cancellationToken);
             if (aviso == null) return NotFound("El aviso ya no está disponible.");
@@ -220,12 +239,14 @@ DECLARE @uid int = {usuarioId};
 DECLARE @eid int = {eid};
 DECLARE @nid int = {nid};
 DECLARE @ahora datetime = {ahoraUtc};
+DECLARE @operador bit = {OperadorPuro()};
 
 INSERT INTO dbo.NotificacionLecturas (NotificacionId, UsuarioId, FechaLeida)
 SELECT n.Id, @uid, {ahoraUtc}
 FROM dbo.Notificaciones AS n
 WHERE (@nid = 0 OR n.Id = @nid)
-  AND n.FechaEliminacion IS NULL AND n.FechaExpiracion > @ahora
+  AND n.FechaEliminacion IS NULL AND n.EsArchivada=0 AND n.FechaExpiracion > @ahora
+  AND (@operador=0 OR (n.UsuarioId=@uid AND n.Tipo=N'NSQ_OPERATIVO' AND n.UrlDestino LIKE N'/ProduccionOperador/Captura/%'))
   AND (n.UsuarioId = @uid
        OR (n.UsuarioId IS NULL AND (
             (n.EmpresaId IS NULL AND NOT EXISTS (

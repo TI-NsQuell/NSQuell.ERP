@@ -31,6 +31,7 @@ public sealed partial class ProduccionOperativaController
                 FechaConsulta = DateTime.Now,
                 ProgramaProduccionID = centro.ProgramaProduccionID,
                 EjecucionProduccionID = centro.EjecucionProduccionID,
+                PuedeAbrirKiosko = centro.Permisos.PuedeRegistrarCapturaHora,
                 NumeroOF = centro.OFTexto,
                 NumeroParte = centro.NumeroParte ?? string.Empty,
                 ReferenciaSAP = centro.ReferenciaSAP,

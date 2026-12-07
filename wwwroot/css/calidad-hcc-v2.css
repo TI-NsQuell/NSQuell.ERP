@@ -7,3 +7,45 @@
 
 /* NSQ_HCC_CAPTURA_RAPIDA_V4 */
 .hcc-tri-state{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%;min-width:210px}.hcc-tri-option{min-height:34px;border:1px solid #cbd6e4;border-radius:9px;background:#fff;color:#53657b;font-size:.66rem;font-weight:900;display:flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:.14s ease;padding:5px 7px}.hcc-tri-option:hover{border-color:#93a7bf;transform:translateY(-1px)}.hcc-tri-option.active.ok{border-color:#42aa7e;background:#e7f8f0;color:#137251;box-shadow:0 0 0 2px rgba(66,170,126,.08)}.hcc-tri-option.active.nok{border-color:#df7474;background:#fdecec;color:#a52b2b;box-shadow:0 0 0 2px rgba(223,116,116,.08)}.hcc-tri-option.active.na{border-color:#9caabd;background:#eff3f7;color:#526174;box-shadow:0 0 0 2px rgba(156,170,189,.08)}.hcc-tri-state-compact{min-width:185px}.hcc-value-control .hcc-tri-state-compact{margin-left:4px}.hcc-check-row{display:grid;grid-template-columns:minmax(0,1fr) 230px;align-items:center}.hcc-check-copy{display:grid!important;grid-template-columns:26px 1fr!important}.hcc-check-row-na{border-color:#cbd5e1;background:#f5f7fa}.hcc-tri-state-check{min-width:0}.hcc-value-input:not(:placeholder-shown){background:#fbfdff}.hcc-auto-result.ok,.hcc-auto-result.nok{min-width:42px;text-align:center}@media(max-width:900px){.hcc-check-row{grid-template-columns:1fr}.hcc-tri-state-check{margin-top:7px}}@media(max-width:760px){.hcc-tri-state{min-width:185px}.hcc-tri-option{font-size:.62rem;padding:4px}}
+
+/* NSQ HCC V5: contraste y captura móvil sin perder las tres mediciones. */
+html[data-nsq-theme="dark"] .hcc-page{--hcc-text:#eaf2fc;--hcc-navy:#dbeafe;--hcc-blue:#8bcaff;--hcc-muted:#aebfd4;--hcc-line:#32445c;--hcc-shadow:0 8px 24px #0005;color:var(--hcc-text)}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-order-card,.hcc-library-card,.hcc-subhero,.hcc-document-head,.hcc-tech-grid,.hcc-character-card,.hcc-check-preview>div,.hcc-config-card,.hcc-check-card,.hcc-observation-card,.hcc-measure-card,.hcc-sticky-save,.hcc-empty,.hcc-toolbar-card){background:#142237;color:var(--hcc-text);border-color:var(--hcc-line)}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-context-grid>div,.hcc-mini-doc>div,.hcc-library-meta>div,.hcc-spec-row>span,.hcc-measure-table thead th,.hcc-measure-table tbody th,.hcc-measure-table tbody th span,.hcc-cavity-counter,.hcc-cavity-add,.hcc-source-note,.hcc-check-row,.hcc-check-copy>span,.hcc-measure-card>header){background:#1b2d43;color:var(--hcc-text);border-color:var(--hcc-line)}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-value-input,.hcc-value-input:not(:placeholder-shown),.hcc-result-select,.hcc-cavity-add-controls input,.hcc-cavity-chip span,.hcc-tri-option){background:#0f1c2d;color:var(--hcc-text);border-color:#5a708c}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-cavity-chip.active span,.hcc-type,.hcc-doc-logo){background:#19558c;color:#fff}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-check-row-ok,.hcc-tri-option.active.ok,.hcc-status.done,.hcc-auto-result.ok){background:#153a2d;color:#a3f0c5;border-color:#35885e}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-check-row-nok,.hcc-tri-option.active.nok,.hcc-status.danger,.hcc-auto-result.nok){background:#451f2a;color:#ffc0c5;border-color:#bc6470}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-check-row-na,.hcc-tri-option.active.na,.hcc-status.neutral){background:#29384b;color:#dce7f5;border-color:#8093ad}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-warning-panel,.hcc-warning-list>div){background:#362d1e;color:#ffdb9e;border-color:#9a7841}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-warning-title,.hcc-warning-title span,.hcc-warning-list span){color:#ffdb9e}
+html[data-nsq-theme="dark"] .hcc-page :is(.hcc-measure-table td,.hcc-measure-table th,.hcc-doc-version,.hcc-tech-grid>div){border-color:var(--hcc-line)}
+html[data-nsq-theme="dark"] .hcc-page .hcc-three-shots{color:var(--hcc-text)}
+@media(max-width:600px){
+ .hcc-page,.hcc-page :is(.hcc-hero,.hcc-document-head,.hcc-measure-card,.hcc-order-card,.hcc-capture-hero,.hcc-config-card,.hcc-subhero){min-width:0;max-width:100%}
+ .hcc-document-head,.hcc-doc-actions,.hcc-config-head{flex-wrap:wrap}
+ .hcc-doc-version{min-width:0;width:100%;border-left:0;border-top:1px solid var(--hcc-line)}
+ .hcc-doc-brand{min-width:0;padding:12px}
+ .hcc-doc-brand h1,.hcc-capture-hero h1,.hcc-subhero h1{font-size:1.3rem;overflow-wrap:anywhere}
+ .hcc-context-grid strong,.hcc-format-strip strong,.hcc-mini-doc strong,.hcc-tech-grid strong{white-space:normal;overflow-wrap:anywhere}
+ .hcc-event-config label,.hcc-measure-spec{min-width:0;max-width:100%}
+ .hcc-cavity-add-controls{flex-wrap:wrap}
+ .hcc-measure-table{min-width:0!important;display:block;width:100%}
+ .hcc-measure-table thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .hcc-measure-table tbody,.hcc-measure-table tr{display:block}
+ .hcc-measure-table tr{margin:8px;border:1px solid var(--hcc-line);border-radius:12px;overflow:hidden}
+ .hcc-measure-table tbody th{display:block;width:100%;text-align:left}
+ .hcc-measure-table tbody th span{margin:0}
+ .hcc-measure-table td{display:grid;grid-template-columns:54px minmax(0,1fr);align-items:center;gap:8px;padding:8px;min-width:0;text-align:left}
+ .hcc-measure-table td:nth-child(2)::before{content:"Tiro 1"}
+ .hcc-measure-table td:nth-child(3)::before{content:"Tiro 2"}
+ .hcc-measure-table td:nth-child(4)::before{content:"Tiro 3"}
+ .hcc-measure-table td::before{font-size:.7rem;font-weight:800;color:var(--hcc-muted)}
+ .hcc-value-control{flex-wrap:wrap;min-width:0;justify-content:flex-start}
+ .hcc-value-control .hcc-tri-state-compact{margin-left:0}
+ .hcc-tri-state{min-width:0!important}
+ .hcc-value-input,.hcc-result-select{max-width:100%;min-height:40px}
+ .hcc-tri-option{min-height:40px;overflow-wrap:anywhere}
+ .hcc-check-row,.hcc-check-copy{min-width:0}
+ .hcc-sticky-save{bottom:0}
+}

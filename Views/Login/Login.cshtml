@@ -756,6 +756,7 @@
                       class="form-section">
 
                     @Html.AntiForgeryToken()
+                    <input type="hidden" name="returnUrl" value="@ViewBag.NsqReturnUrl" />
 
                     <div class="input-group-custom">
                         <input asp-for="Username"

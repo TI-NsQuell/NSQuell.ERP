@@ -37,8 +37,9 @@ public class LoginController : Controller
 
     [HttpGet]
     [AllowAnonymous]
-    public async Task<IActionResult> Login()
+    public async Task<IActionResult> Login(string? returnUrl = null)
     {
+        ViewBag.NsqReturnUrl = DestinoAvisoLocal(returnUrl);
         if (HttpContext.Session.GetInt32("UsuarioCambioPasswordID") != null)
             return RedirectToAction("CambiarPasswordInicial", "CuentaPassword");
 
@@ -50,6 +51,7 @@ public class LoginController : Controller
                 return RedirectToAction("Index", "LogisticaChofer");
 
             var rolId = HttpContext.Session.GetInt32("RolID");
+            if (DestinoAvisoLocal(returnUrl) is string destino) return LocalRedirect(destino);
 
             if (rolId == 4)
                 return RedirectToAction("Index", "ProduccionOperador");
@@ -64,8 +66,9 @@ public class LoginController : Controller
     [HttpPost]
     [AllowAnonymous]
     [AuditarAccion(Modulo = "SEGURIDAD", Entidad = "Login", Operacion = "LOGIN", OmitirListas = false)]
-    public async Task<IActionResult> Login(UsuarioModel model)
+    public async Task<IActionResult> Login(UsuarioModel model, string? returnUrl = null)
     {
+        ViewBag.NsqReturnUrl = DestinoAvisoLocal(returnUrl);
         if (!ModelState.IsValid)
             return View(model);
 
@@ -278,6 +281,8 @@ SELECT @@ROWCOUNT;";
         if (esChofer)
             return RedirectToAction("Index", "LogisticaChofer");
 
+        if (DestinoAvisoLocal(returnUrl) is string destinoAviso) return LocalRedirect(destinoAviso);
+
         if (rolId == 4)
             return RedirectToAction("Index", "ProduccionOperador");
 
@@ -285,6 +290,17 @@ SELECT @@ROWCOUNT;";
             return RedirectToAction("Index", "Universidad");
 
         return RedirectToAction("Index", "Menu");
+    }
+    // Solo reanudar enlaces de notificaciones con ID válido. No aceptar
+    // redirecciones externas ni rutas arbitrarias tras iniciar sesión.
+    private string? DestinoAvisoLocal(string? ruta)
+    {
+        const string prefijo = "/Notificaciones/Abrir?id=";
+        if (string.IsNullOrEmpty(ruta) || !Url.IsLocalUrl(ruta) ||
+            !ruta.StartsWith(prefijo, StringComparison.OrdinalIgnoreCase) ||
+            !int.TryParse(ruta[prefijo.Length..], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var id) || id <= 0) return null;
+        return prefijo + id.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
     // ---------- OBTENER USUARIO POR USERNAME ----------
     private async Task<UsuarioModel?> ObtenerUsuarioActivoAsync(string username, string connectionString)

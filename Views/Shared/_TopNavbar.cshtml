@@ -1431,7 +1431,9 @@
                     const tablaOrigen = val(n, 'TablaOrigen', 'tablaOrigen') ?? '';
                     const urlDestino = val(n, 'UrlDestino', 'urlDestino') ?? '';
                     const fechaStr = val(n, 'FechaCreacion', 'fechaCreacion');
-                    const fecha = new Date(fechaStr || Date.now()).toLocaleString();
+                    const fechaNormalizada = tipo === 'NSQ_OPERATIVO' && typeof fechaStr === 'string' &&
+                        !/(Z|[+-]\d{2}:\d{2})$/i.test(fechaStr) ? fechaStr + 'Z' : fechaStr;
+                    const fecha = new Date(fechaNormalizada || Date.now()).toLocaleString('es-MX');
                     const esLeida = !!(n.Leida ?? n.leida ?? n.EsLeida ?? n.esLeida);
                     const li = document.createElement('li');
 
@@ -1453,6 +1455,10 @@
                         </div>
                     `;
 
+                    if (tipo === 'NSQ_OPERATIVO' && Number.isSafeInteger(Number(id))) {
+                        const enlace = li.querySelector('a.js-ver');
+                        if (enlace) enlace.href = '/Notificaciones/Abrir?id=' + Number(id);
+                    }
                     list.appendChild(li);
                 });
             } catch (e) {
@@ -1542,6 +1548,16 @@
         document.getElementById('nsqNotifReadAll')?.addEventListener('click', async () => { await marcarTodasAlAbrir(); await cargarLista(); });
         mas?.addEventListener('click', () => cargarLista(paginaActual + 1));
         list.addEventListener('click', async e => {
+            const enlace = e.target.closest('a.js-ver');
+            if (enlace && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+                const id = Number(enlace.closest('.notif-item')?.dataset.id);
+                if (id > 0) {
+                    e.preventDefault();
+                    try { await post('/Notificaciones/MarcarLeida/' + id); } catch { }
+                    window.location.href = enlace.href;
+                    return;
+                }
+            }
             const b = e.target.closest('[data-nsq-mark]');
             if (!b) return;
             try { await post('/Notificaciones/MarcarLeida/' + encodeURIComponent(b.dataset.nsqMark)); await cargarLista(); await actualizarContador(); } catch { }

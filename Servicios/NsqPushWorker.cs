@@ -21,6 +21,13 @@ public sealed class NsqPushWorker : BackgroundService
  AND n.FechaExpiracion>SYSUTCDATETIME()
  AND (n.UsuarioId=d.UsuarioID OR (n.UsuarioId IS NULL AND n.EmpresaId IS NULL
  AND NOT EXISTS(SELECT 1 FROM dbo.NotificacionEmpresas ne WHERE ne.NotificacionId=n.Id)))
+ AND (
+ NOT ((
+   UPPER(ISNULL(p.Puesto,N'')) LIKE N'%OPERADOR%'
+   OR (u.RolID=4 AND LTRIM(RTRIM(ISNULL(p.Puesto,N'')))=N'')
+ ) AND NOT (UPPER(ISNULL(p.Puesto,N'')) LIKE N'%PRODUC%'
+ AND (UPPER(ISNULL(p.Puesto,N'')) LIKE N'%AUXILIAR%' OR UPPER(ISNULL(p.Puesto,N'')) LIKE N'%ENCARGAD%')))
+ OR (n.UsuarioId=d.UsuarioID AND n.Tipo=N'NSQ_OPERATIVO' AND n.UrlDestino LIKE N'/ProduccionOperador/Captura/%'))
  AND NOT EXISTS(SELECT 1 FROM dbo.NotificacionLecturas l
  WHERE l.NotificacionId=n.Id AND l.UsuarioId=d.UsuarioID)";
     private const string Vigente=@"d.RevocadoUtc IS NULL AND d.VenceUtc>SYSUTCDATETIME()
