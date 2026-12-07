@@ -107,7 +107,7 @@ public class LoginController : Controller
             return View(model);
         }
 
-        return await CompletarLogin(usuario);
+        return await CompletarLogin(usuario, returnUrl);
     }
 
 
@@ -200,7 +200,7 @@ SELECT @@ROWCOUNT;";
         return fechaUltimoCambio.Value <= fechaLimite;
     }
 
-    private async Task<IActionResult> CompletarLogin(UsuarioModel usuario)
+    private async Task<IActionResult> CompletarLogin(UsuarioModel usuario, string? returnUrl = null)
     {
         await HttpContext.RequestServices.GetRequiredService<ERP.NSQuell.Servicios.NsqPushService>()
             .RevocarSesionAsync(HttpContext.Session.GetString("NSQ_AvisosIngreso"));
