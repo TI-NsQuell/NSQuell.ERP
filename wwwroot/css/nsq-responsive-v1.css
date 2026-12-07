@@ -43,3 +43,11 @@ html[data-nsq-theme="dark"] .global-render-host .quality-detail-page :is(.qualit
  .quality-detail-page [class*="-grid"]{grid-template-columns:minmax(0,1fr)!important}
  .quality-detail-page .quality-tab-panel :is(.card,.alert,.form-control){overflow-wrap:anywhere}
 }
+
+.nsq-notif-read-all,.nsq-notif-mark{font:inherit;font-size:.75rem;font-weight:700;cursor:pointer;border:1px solid var(--line);border-radius:8px;background:var(--bg-soft);color:var(--ink);padding:.38rem .55rem}
+#nsqNotifReadAll{margin-left:auto} #nsqNotifMore{margin:.4rem auto;display:block} #nsqNotifMore[hidden]{display:none}
+.top-navbar #notifDropdown .notif-list{max-height:min(55vh,420px);overflow:auto;overscroll-behavior:contain}
+.top-navbar #notifDropdown .notif-msg,.top-navbar #notifDropdown .notif-title{overflow-wrap:anywhere}
+.top-navbar #notifDropdown .notif-main{min-width:0;flex:1}
+.top-navbar #notifDropdown .notif-actions{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center}
+html[data-nsq-theme="dark"] .top-navbar #notifDropdown .notif-actions a{color:#ffb86b!important}

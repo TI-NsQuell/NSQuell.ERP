@@ -51,6 +51,10 @@ public sealed class NsqPushWorker : BackgroundService
     {
         public string Datos {get;set;}="";
         public int TTL {get;set;}
+        public string? Titulo {get;set;}
+        public string? Mensaje {get;set;}
+        public string? Tipo {get;set;}
+        public int? UsuarioId {get;set;}
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -166,7 +170,7 @@ OUTPUT inserted.EntregaID,inserted.DispositivoID,inserted.Version,
         Trabajo t,CancellationToken ct)
     {
         var datos=await cn.QuerySingleOrDefaultAsync<DatosVigentes>(new CommandDefinition(@"
-SELECT d.Datos,CONVERT(int,DATEDIFF(second,SYSUTCDATETIME(),
+SELECT d.Datos,n.Titulo,n.Mensaje,n.Tipo,n.UsuarioId,CONVERT(int,DATEDIFF(second,SYSUTCDATETIME(),
  CASE WHEN n.FechaExpiracion<q.VenceUtc THEN n.FechaExpiracion ELSE q.VenceUtc END)) TTL
  FROM dbo.NSQ_PushEntregas q
  JOIN dbo.NSQ_PushDispositivos d ON d.DispositivoID=q.DispositivoID AND d.Version=q.Version
@@ -191,8 +195,13 @@ SELECT d.Datos,CONVERT(int,DATEDIFF(second,SYSUTCDATETIME(),
         var sub=new PushSubscription{Endpoint=s.Endpoint,Keys=new Dictionary<string,string>()};
         sub.SetKey(PushEncryptionKeyName.P256DH,s.P256dh);
         sub.SetKey(PushEncryptionKeyName.Auth,s.Auth);
-        // No transmitir nombres, OF, mensajes SQL, correo ni URL elegida por datos.
-        var msg=new PushMessage(JsonSerializer.Serialize(new {id=t.NotificacionID}))
+        // Solo texto estructurado de los avisos operativos personales. El destino
+        // y la autorización permanecen en el servidor. Los avisos ajenos al flujo
+        // conservan su contenido privado dentro del ERP.
+        var detalle = datos.UsuarioId.HasValue && datos.Tipo == "NSQ_OPERATIVO";
+        var titulo = detalle ? Limitar(datos.Titulo,160) : null;
+        var cuerpo = detalle ? Limitar(datos.Mensaje,240) : null;
+        var msg=new PushMessage(JsonSerializer.Serialize(new {id=t.NotificacionID,titulo,cuerpo}))
         {
             TimeToLive=Math.Min(datos.TTL,900),
             Topic="nsq-"+t.NotificacionID
@@ -219,6 +228,8 @@ SELECT d.Datos,CONVERT(int,DATEDIFF(second,SYSUTCDATETIME(),
             await FinalizarAsync(cn,t,t.Intentos<5?0:4,"RED",Math.Min(900,30*(1<<t.Intentos)),false,ct);
         }
     }
+
+    private static string? Limitar(string? s,int max) => string.IsNullOrWhiteSpace(s) ? null : s.Length <= max ? s : s[..max];
 
     private static async Task FinalizarAsync(SqlConnection cn,Trabajo t,int estado,string codigo,int espera,
         bool revocar,CancellationToken ct)

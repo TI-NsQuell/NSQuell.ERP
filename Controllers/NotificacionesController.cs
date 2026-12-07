@@ -46,7 +46,7 @@ namespace ERP.NSQuell.Controllers
         private IQueryable<Notificacion> QueryVisiblesPara(int uid, int? empresaId, DateTime ahoraUtc)
         {
             return _context.Notificaciones.AsNoTracking()
-                .Where(n => n.FechaEliminacion == null && n.FechaExpiracion > ahoraUtc)
+                .Where(n => n.FechaEliminacion == null && !n.EsArchivada && n.FechaExpiracion > ahoraUtc)
                 .Where(n => n.UsuarioId == uid
                     || (n.UsuarioId == null &&
                         ((n.EmpresaId == null &&
@@ -94,17 +94,48 @@ namespace ERP.NSQuell.Controllers
             var ultimo = await visible.Select(n => (int?)n.Id)
                 .MaxAsync(cancellationToken) ?? 0;
             var nuevas = 0;
+            var avisos = new List<NotificacionEscritorioVm>();
             if (despuesDe is int cursor && ultimo > cursor)
             {
-                nuevas = await visible
-                    .Where(n => n.Id > cursor && n.Id <= ultimo && !n.EsArchivada)
+                var pendientes = visible.Where(n => n.Id > cursor && n.Id <= ultimo)
                     .Where(n => !_context.NotificacionLecturas.Any(l =>
-                        l.NotificacionId == n.Id && l.UsuarioId == uid))
-                    .CountAsync(cancellationToken);
+                        l.NotificacionId == n.Id && l.UsuarioId == uid));
+                avisos = await pendientes.OrderBy(n => n.Id).Take(20)
+                    .Select(n => new NotificacionEscritorioVm
+                    {
+                        Id = n.Id,
+                        Titulo = n.Tipo == "NSQ_OPERATIVO" && n.UsuarioId == uid ? n.Titulo : null,
+                        Mensaje = n.Tipo == "NSQ_OPERATIVO" && n.UsuarioId == uid ? n.Mensaje : null
+                    }).ToListAsync(cancellationToken);
+                nuevas = avisos.Count;
+                if (nuevas == 20) ultimo = avisos[^1].Id;
             }
 
             return Json(new { usuarioId = uid, empresaId = empresaId ?? 0,
-                cursor = ultimo, nuevas });
+                cursor = ultimo, nuevas, avisos });
+        }
+
+        private sealed class NotificacionEscritorioVm
+        {
+            public int Id { get; set; }
+            public string? Titulo { get; set; }
+            public string? Mensaje { get; set; }
+        }
+
+        // La URL se resuelve en el servidor para el destinatario autenticado.
+        [HttpGet("Abrir")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> Abrir(int id, CancellationToken cancellationToken)
+        {
+            var (usuarioId, empresaId) = GetIds();
+            if (usuarioId is not int uid) return Unauthorized();
+            if (!await _context.Usuarios.AsNoTracking().AnyAsync(u => u.UsuarioID == uid && u.Activo, cancellationToken)) return Forbid();
+            var aviso = await QueryVisiblesPara(uid, empresaId, DateTime.UtcNow)
+                .Where(n => n.Id == id).Select(n => new { n.UrlDestino }).SingleOrDefaultAsync(cancellationToken);
+            if (aviso == null) return NotFound("El aviso ya no está disponible.");
+            if (string.IsNullOrWhiteSpace(aviso.UrlDestino) || !Url.IsLocalUrl(aviso.UrlDestino))
+                return LocalRedirect("/Menu/Index?notificaciones=1");
+            return LocalRedirect(aviso.UrlDestino);
         }
 
         [HttpGet("Listar")]

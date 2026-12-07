@@ -275,21 +275,20 @@
         return workerPromise;
     }
 
-    async function show(count) {
+    async function show(data) {
         if (!sessionValid || Notification.permission !== 'granted')
             throw new Error('Avisos no autorizados');
         const reg = await worker();
-        const body = count === 1
-            ? 'Tienes una nueva notificación en el ERP.'
-            : 'Tienes ' + count + ' nuevas notificaciones en el ERP.';
-        await reg.showNotification('NS Quell ERP', {
-            body: body,
-            icon: new URL(panel.dataset.icon, location.href).href,
-            tag: 'nsq-erp-nuevas',
-            renotify: true,
-            lang: 'es-MX',
-            data: { type: 'nsq-erp' }
-        });
+        const avisos = Array.isArray(data.avisos) ? data.avisos : [];
+        for (const aviso of avisos) {
+            if (!Number.isSafeInteger(aviso.id) || aviso.id <= 0) continue;
+            await reg.showNotification(String(aviso.titulo || 'NS Quell ERP').slice(0,160), {
+                body: String(aviso.mensaje || 'Tienes una notificación pendiente.').slice(0,240),
+                icon: new URL(panel.dataset.icon, location.href).href,
+                tag: 'nsq-erp-' + aviso.id, renotify: false, lang: 'es-MX',
+                data: { type: 'nsq-erp', id: aviso.id }
+            });
+        }
     }
 
     async function poll() {
@@ -307,7 +306,7 @@
                 const data = await feed(state.cursor);
                 // Releer la preferencia antes de mostrar el aviso.
                 if (!sessionValid || !read().enabled || Notification.permission !== 'granted') return;
-                if (data.nuevas > 0) await show(data.nuevas);
+                if (data.nuevas > 0) await show(data);
                 // No retroceder por caducidad de registros. Una restauración de
                 // TEST con IDs inferiores requiere restablecer el cursor local por TI.
                 state.cursor = Math.max(state.cursor, data.cursor);

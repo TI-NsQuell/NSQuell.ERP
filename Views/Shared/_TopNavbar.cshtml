@@ -725,7 +725,6 @@
     }
     /* NSQ_NAVBAR_GLOBAL_OPERADOR_V3_CSS */
     .top-navbar--operador .theme-switcher,
-    .top-navbar--operador .quick-actions-navbar,
     .top-navbar--operador #linkMiPerfil,
     .top-navbar--operador [data-bs-target="#modalDenunciaAnonima"] {
         display: none !important;
@@ -937,9 +936,9 @@
                 <div id="notifDropdown" class="notif-dropdown" aria-labelledby="btnNotificaciones">
                     <div class="notif-header d-flex align-items-center gap-2">
                         <img src="~/Imagenes/logo-quell.png" asp-append-version="true" alt="" width="30" height="30" style="object-fit:contain" />
-                        <strong>Notificaciones</strong>
+                        <strong>Notificaciones</strong><button type="button" class="nsq-notif-read-all" id="nsqNotifReadAll">Marcar todas leídas</button>
                     </div>
-                    @if (!esKioscoCerrado && User.Identity?.IsAuthenticated == true && escritorioUsuario > 0)
+                    @if (!esChoferKiosco && User.Identity?.IsAuthenticated == true && escritorioUsuario > 0)
                     {
                         <section id="nsqDesktopNotifications"
                                  data-usuario="@escritorioUsuario"
@@ -963,7 +962,7 @@
                             </div>
                         </section>
                     }
-                    <ul id="notifList" class="notif-list"></ul>
+                    <ul id="notifList" class="notif-list"></ul><button type="button" id="nsqNotifMore" class="nsq-notif-read-all" hidden>Cargar más avisos</button>
                 </div>
             </div>
 
@@ -1381,7 +1380,10 @@
                 return '';
             }
 
-            if (codigo === 'OF_CREADA') {
+            if (url.startsWith('/ProduccionOperador/Captura/')) { textoAccion = 'Abrir Kiosko'; }
+            else if (url.includes('#monitoreo')) { textoAccion = 'Atender monitoreo'; }
+            else if (url.includes('#liberacion')) { textoAccion = 'Atender liberación'; }
+            else if (codigo === 'OF_CREADA') {
                 textoAccion = 'Consultar OF';
             }
             else if (codigo.startsWith('ALMACEN_MP_')) {
@@ -1405,13 +1407,17 @@
 
             return `<a class="js-ver" href="${escapeHtml(url)}">${escapeHtml(textoAccion)}</a>`;
         }
-        async function cargarLista(pagina = 1, tamanio = 10) {
+        let paginaActual = 1;
+        const mas = document.getElementById('nsqNotifMore');
+        async function cargarLista(pagina = 1, tamanio = 12) {
             try {
                 const data = await getJson(`/Notificaciones/Listar?pagina=${pagina}&tamanio=${tamanio}`);
-                list.innerHTML = '';
+                if (pagina === 1) list.innerHTML = '';
+                paginaActual = pagina;
+                if (mas) mas.hidden = pagina * tamanio >= Number(data.total || 0);
 
                 if (!data.items || data.items.length === 0) {
-                    list.innerHTML = '<li class="notif-empty">Sin notificaciones</li>';
+                    if (pagina === 1) list.innerHTML = '<li class="notif-empty">Sin notificaciones</li>';
                     return;
                 }
 
@@ -1443,7 +1449,7 @@
                             ${!esLeida ? '<span class="notif-new">Nueva</span>' : ''}
                         </div>
                         <div class="notif-actions">
-                            ${linkDestino(tipo, idOrigen, urlDestino, codigoEvento, tablaOrigen, titulo)}
+                            ${linkDestino(tipo, idOrigen, urlDestino, codigoEvento, tablaOrigen, titulo)}${!esLeida ? `<button type="button" class="nsq-notif-mark" data-nsq-mark="${Number(id)}">Marcar leída</button>` : ''}
                         </div>
                     `;
 
@@ -1497,10 +1503,7 @@
 
             await cargarLista();
 
-            if (!yaMarqueEnEstaApertura) {
-                yaMarqueEnEstaApertura = true;
-                await marcarTodasAlAbrir();
-            }
+            // Abrir la campana no marca los avisos automáticamente.
         });
 
         document.addEventListener('click', (e) => {
@@ -1511,13 +1514,45 @@
             }
         });
 
+        function acomodarNotificaciones() {
+            if (dropdown.getAttribute('data-open') !== '1') return;
+            const parent = dropdown.offsetParent;
+            if (!parent) return;
+            if (window.innerWidth > 960) {
+                ['left','right','top','width','max-height'].forEach(p => dropdown.style.removeProperty(p)); return;
+            }
+            const rect = parent.getBoundingClientRect();
+            const width = Math.min(420, document.documentElement.clientWidth - 16);
+            const left = Math.max(8, (document.documentElement.clientWidth - width) / 2);
+            const top = btn.getBoundingClientRect().bottom + 8;
+            dropdown.style.left = (left - rect.left) + 'px';
+            dropdown.style.right = 'auto';
+            dropdown.style.top = (top - rect.top) + 'px';
+            dropdown.style.width = width + 'px';
+            dropdown.style.maxHeight = Math.max(120, window.innerHeight - top - 12) + 'px';
+        }
+        const observerNotif = new MutationObserver(() => {
+            btn.setAttribute('aria-expanded', dropdown.getAttribute('data-open') === '1' ? 'true' : 'false');
+            acomodarNotificaciones();
+        });
+        observerNotif.observe(dropdown, { attributes: true, attributeFilter: ['data-open'] });
+        window.addEventListener('resize', acomodarNotificaciones);
+        window.addEventListener('scroll', acomodarNotificaciones, { passive: true });
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') { dropdown.setAttribute('data-open','0'); dropdown.style.display='none'; } });
+        document.getElementById('nsqNotifReadAll')?.addEventListener('click', async () => { await marcarTodasAlAbrir(); await cargarLista(); });
+        mas?.addEventListener('click', () => cargarLista(paginaActual + 1));
+        list.addEventListener('click', async e => {
+            const b = e.target.closest('[data-nsq-mark]');
+            if (!b) return;
+            try { await post('/Notificaciones/MarcarLeida/' + encodeURIComponent(b.dataset.nsqMark)); await cargarLista(); await actualizarContador(); } catch { }
+        });
         actualizarContador();
         setInterval(actualizarContador, 30000);
 
         window.Notificaciones = {
             actualizarContador,
             cargarLista,
-            abrir: async (marcarLeidas = true) => {
+            abrir: async (marcarLeidas = false) => {
                 dropdown.setAttribute('data-open', '1');
                 dropdown.style.display = 'block';
 
