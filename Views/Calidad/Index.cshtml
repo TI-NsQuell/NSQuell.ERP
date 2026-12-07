@@ -1425,7 +1425,7 @@
                                     item.FechaCreacion;
 
                                     <tr>
-                                        <td>
+                                        <td data-label="OF / programa">
                                             <span class="quality-primary-text">
                                                 @Mostrar(item.OrdenTrabajo)
                                             </span>
@@ -1446,7 +1446,7 @@
                                             }
                                         </td>
 
-                                        <td>
+                                        <td data-label="Cliente / parte">
                                             <span class="quality-primary-text">
                                                 @Mostrar(item.NumeroParte)
                                             </span>
@@ -1460,7 +1460,7 @@
                                             </span>
                                         </td>
 
-                                        <td>
+                                        <td data-label="Material">
                                             <span class="quality-primary-text">
                                                 @Mostrar(item.Material)
                                             </span>
@@ -1470,7 +1470,7 @@
                                             </span>
                                         </td>
 
-                                        <td>
+                                        <td data-label="Máquina / molde">
                                             <span class="quality-primary-text">
                                                 @Mostrar(item.Maquina)
                                             </span>
@@ -1480,7 +1480,7 @@
                                             </span>
                                         </td>
 
-                                        <td>
+                                        <td data-label="Operador">
                                             <span class="quality-primary-text">
                                                 @Mostrar(item.OperadorPrincipalNombre)
                                             </span>
@@ -1495,7 +1495,7 @@
                                             }
                                     </td>
 
-                                    <td>
+                                    <td data-label="Programación">
                                         <span class="quality-primary-text">
                                             @(item.FechaInicioProgramada?.ToString(
                                                                                 "dd/MM/yyyy HH:mm"
@@ -1510,7 +1510,7 @@
                                 </span>
                             </td>
 
-                                        <td>
+                                        <td data-label="Cantidad">
                                             <span class="quality-primary-text">
                                                 @item.CantidadTotal.ToString("N0")
                                             </span>
@@ -1521,7 +1521,7 @@
                                             </span>
                                         </td>
 
-                                        <td>
+                                        <td data-label="Estado">
                                             <span class="quality-status @EstadoClase(item.Estado)">
                                                 <i class="fa-solid @EstadoIcono(item.Estado)"></i>
                                                 @EstadoTexto(item.Estado)
@@ -1537,7 +1537,7 @@
                                             }
                                         </td>
 
-                                        <td>
+                                        <td data-label="Notificación">
                                             <span class="quality-primary-text">
                                                 @fechaReferencia.ToString(
                                                 "dd/MM/yyyy"
@@ -1549,7 +1549,7 @@
                                 </span>
                             </td>
 
-                            <td>
+                            <td data-label="Acción">
                                 <a asp-controller="Calidad"
                                    asp-action="Detalle"
                                    asp-route-id="@item.InspeccionID"

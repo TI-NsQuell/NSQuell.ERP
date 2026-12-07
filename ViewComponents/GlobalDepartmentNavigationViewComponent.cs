@@ -290,39 +290,25 @@ ORDER BY
             EnsureCompatibilityLinks(vm);
             EnrichPermittedMenuSectionsFromViews(vm);
             ResolveNavigationState(vm);
-// NSQ_PRODUCCION_NAVBAR_SOLO_VISTA_OPERATIVA_V1
-// Regla EXCLUSIVA de presentacion del navbar para Produccion.
-// /Menu/Grupo/2 sigue mostrando todos los menus permitidos por BD.
-            var produccionNavbar = vm.Groups.FirstOrDefault(x =>
-                x.MenuGrupoID == 2 ||
-                NormalizeNavigationToken(x.Nombre).Equals(
-                    "PRODUCCION",
-                    StringComparison.OrdinalIgnoreCase));
-
+// NSQ: solo Vista Operativa y Kiosko; permisos originales intactos.
+            var produccionNavbar = vm.Groups.FirstOrDefault(x => x.MenuGrupoID == 2 ||
+                NormalizeNavigationToken(x.Nombre).Equals("PRODUCCION", StringComparison.OrdinalIgnoreCase));
             if (produccionNavbar != null)
             {
-                var vistaOperativa = produccionNavbar.Menus
-                    .Where(menu =>
-                        NormalizeNavigationToken(menu.Nombre).Equals(
-                            "VISTAOPERATIVA",
-                            StringComparison.OrdinalIgnoreCase)
-                        ||
-                        menu.SubMenus.Any(sub =>
-                            PathOnly(sub.Url).Equals(
-                                "/Produccion/CalendarioOperativo",
-                                StringComparison.OrdinalIgnoreCase)))
-                    .OrderBy(menu => menu.Orden)
-                    .ThenBy(menu => menu.Nombre)
-                    .FirstOrDefault();
-
-                if (vistaOperativa != null)
+                var vista = produccionNavbar.Menus.FirstOrDefault(menu =>
+                    NormalizeNavigationToken(menu.Nombre).Equals("VISTAOPERATIVA", StringComparison.OrdinalIgnoreCase) ||
+                    menu.SubMenus.Any(sub => PathOnly(sub.Url).Equals("/Produccion/CalendarioOperativo", StringComparison.OrdinalIgnoreCase)));
+                produccionNavbar.Menus = new List<GlobalDepartmentNavigationMenuVm>();
+                if (vista != null)
                 {
-                    produccionNavbar.Menus =
-                        new List<GlobalDepartmentNavigationMenuVm>
-                        {
-                            vistaOperativa
-                        };
+                    vista.HomeUrl = "/Produccion/CalendarioOperativo";
+                    vista.SubMenus = vista.SubMenus.Where(sub => PathOnly(sub.Url).Equals("/Produccion/CalendarioOperativo", StringComparison.OrdinalIgnoreCase)).ToList();
+                    produccionNavbar.Menus.Add(vista);
                 }
+                if (puedeUsarKioscoSupervision)
+                    EnsureSyntheticMenu(produccionNavbar, "Kiosko de Operador", "fa-solid fa-tablet-screen-button",
+                        "/ProduccionOperador/Index", "Capturas de producción por hora.", "Abrir Kiosko");
+                ResolveNavigationState(vm);
             }
         }
         catch (Exception ex)

@@ -876,6 +876,10 @@
         </div>
         <div class="pst-head-actions">
             <span class="pst-badge is-read"><i class="bi bi-eye-fill"></i>Solo consulta</span>
+            @if (Model.EjecucionProduccionID.HasValue && Model.EjecucionProduccionID.Value > 0)
+            {
+                <a class="pst-btn" href="@Url.Action("Captura", "ProduccionOperador", new { id = Model.EjecucionProduccionID.Value })" target="_blank" rel="noopener"><i class="bi bi-tablet"></i> Ver en Kiosko del Operador</a>
+            }
             <button type="button" class="pst-btn" data-pst-refrescar><i class="bi bi-arrow-clockwise"></i>Actualizar</button>
         </div>
     </section>

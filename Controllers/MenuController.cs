@@ -265,6 +265,33 @@ ORDER BY m.Orden, m.Nombre;";
             .ToList();
     }
 
+    // Solo navegación; no cambiar permisos de las pantallas de trabajo.
+    if (id == 2)
+    {
+        var vista = menus.FirstOrDefault(m =>
+            string.Equals(m.Nombre?.Trim(), "Vista Operativa", StringComparison.OrdinalIgnoreCase)
+            || (m.Url?.StartsWith("/Produccion/CalendarioOperativo", StringComparison.OrdinalIgnoreCase) ?? false));
+        menus = new List<MenuModel>();
+        if (vista != null)
+        {
+            vista.Url = "/Produccion/CalendarioOperativo";
+            menus.Add(vista);
+        }
+        const string sqlKiosco = @"
+SELECT COUNT(*) FROM dbo.Usuarios u LEFT JOIN dbo.Persona p ON p.PersonaID=u.PersonaID
+WHERE u.UsuarioID=@UID AND u.Activo=1 AND (u.RolID=1 OR
+(ISNULL(p.EsColaboradorActivo,0)=1 AND
+(UPPER(ISNULL(p.Puesto,N'')) LIKE N'%OPERADOR%' OR
+(UPPER(ISNULL(p.Puesto,N'')) LIKE N'%PRODUC%' AND
+(UPPER(ISNULL(p.Puesto,N'')) LIKE N'%AUXILIAR%' OR UPPER(ISNULL(p.Puesto,N'')) LIKE N'%ENCARGAD%')))));";
+        await using var cmdKiosco = new SqlCommand(sqlKiosco, conn);
+        cmdKiosco.Parameters.Add("@UID", System.Data.SqlDbType.Int).Value = usuarioID.Value;
+        if (Convert.ToInt32(await cmdKiosco.ExecuteScalarAsync()) > 0)
+            menus.Add(new MenuModel { MenuID = -220002, Nombre = "Kiosko de Operador",
+                Url = "/ProduccionOperador/Index", Icono = "fa-solid fa-tablet-screen-button",
+                Descripcion = "Capturas por hora, paros y cajas de las OF.", Orden = 2 });
+    }
+
     ViewBag.MenuGrupoID = id;
     ViewBag.NombreGrupo = await ObtenerNombreGrupo(conn, id);
 
