@@ -1091,6 +1091,68 @@
     }
 
     }
+
+    /* NSQ CALIDAD MOVIL V2: tarjetas compactas sin sacrificar el listado de escritorio. */
+    .quality-mobile-list { display: none; }
+    @@media (max-width: 820px) {
+        .quality-index-page .quality-table-wrap { display:none!important; }
+        .quality-index-page .quality-list-card { overflow:visible; }
+        .quality-index-page .quality-list-header { gap:8px; padding:14px 12px; border-radius:17px 17px 0 0; }
+        .quality-index-page .quality-mobile-list { display:grid!important; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; padding:12px; background:var(--quality-background,#f4f6f9); }
+        .quality-index-page .quality-mobile-card {
+            --qm-accent:#64748b;
+            display:flex; flex-direction:column; gap:10px; min-width:0; margin:0; padding:13px 12px 10px;
+            border:1px solid var(--quality-border,#dce4ed); border-inline-start:4px solid var(--qm-accent);
+            border-radius:13px; background:var(--quality-card,#fff); color:var(--quality-text,#24344a);
+            box-shadow:0 3px 10px rgba(15,23,42,.06); overflow-wrap:anywhere;
+        }
+        .quality-mobile-card.quality-status-warning{--qm-accent:#d97706}
+        .quality-mobile-card.quality-status-danger{--qm-accent:#dc3545}
+        .quality-mobile-card.quality-status-info{--qm-accent:#2785c7}
+        .quality-mobile-card.quality-status-success{--qm-accent:#22965a}
+        .quality-mobile-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+        .quality-mobile-id{flex:1 1 105px;min-width:0}
+        .quality-mobile-kicker{display:block;color:var(--quality-muted,#64748b);font-size:.62rem;font-weight:800;letter-spacing:.04em}
+        .quality-mobile-id h3{margin:2px 0;color:inherit;font-size:1.06rem;font-weight:900;line-height:1.2}
+        .quality-mobile-meta{display:block;color:var(--quality-muted,#64748b);font-size:.72rem}
+        .quality-mobile-card .quality-status{flex:0 1 auto;max-width:100%;white-space:normal;line-height:1.3;font-size:.64rem;padding:5px 8px}
+        .quality-mobile-part{display:grid;gap:2px;min-width:0;line-height:1.32}
+        .quality-mobile-part strong{font-size:.91rem;color:inherit}
+        .quality-mobile-part span{font-size:.78rem;font-weight:650}
+        .quality-mobile-part small{font-size:.72rem;color:var(--quality-muted,#64748b)}
+        .quality-mobile-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--quality-border,#e5ebf2);border:1px solid var(--quality-border,#e5ebf2);border-radius:9px;overflow:hidden}
+        .quality-mobile-facts>div{min-width:0;background:var(--quality-card,#fff);padding:6px 8px;display:grid;gap:2px}
+        .quality-mobile-facts span,.quality-mobile-details dt{font-size:.65rem;color:var(--quality-muted,#64748b);font-weight:750}
+        .quality-mobile-facts strong{font-size:.78rem;line-height:1.25;color:inherit}
+        .quality-mobile-details{border-top:1px solid var(--quality-border,#dce4ed);padding-top:3px}
+        .quality-mobile-details summary{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:34px;font-size:.76rem;font-weight:750;color:var(--quality-muted,#64748b);cursor:pointer;list-style:none}
+        .quality-mobile-details summary::-webkit-details-marker{display:none}
+        .quality-mobile-details[open] summary i{transform:rotate(180deg)}
+        .quality-mobile-details dl{margin:0 0 8px;display:grid;gap:7px}
+        .quality-mobile-details dl>div{min-width:0;display:grid;grid-template-columns:85px minmax(0,1fr);gap:6px}
+        .quality-mobile-details dd{min-width:0;margin:0;font-size:.76rem;font-weight:650;line-height:1.35}
+        .quality-mobile-details dd small{display:block;color:var(--quality-muted,#64748b);font-weight:400;margin-top:2px}
+        .quality-mobile-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:auto}
+        .quality-mobile-footer time{color:var(--quality-muted,#64748b);font-size:.7rem}
+        .quality-mobile-open{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;border-radius:9px;padding:8px 12px;background:#0755a5;color:#fff!important;text-decoration:none!important;font-size:.78rem;font-weight:800}
+        .quality-mobile-open:focus-visible,.quality-mobile-details summary:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+        .quality-mobile-card .quality-invalidated{margin:0}
+        html[data-nsq-theme="dark"] .quality-mobile-card .quality-invalidated{color:#ffafb8}
+        html[data-nsq-theme="dark"] .quality-mobile-card .quality-mobile-open{background:#1e61aa}
+        html[data-nsq-theme="dark"] .quality-mobile-card .quality-status-warning{background:#382b17;color:#ffda9c;border-color:#8e6d32}
+        html[data-nsq-theme="dark"] .quality-mobile-card .quality-status-danger{background:#43202a;color:#ffc1c8;border-color:#9a4b5c}
+        html[data-nsq-theme="dark"] .quality-mobile-card .quality-status-info{background:#183651;color:#b5ddff;border-color:#3b6e98}
+        html[data-nsq-theme="dark"] .quality-mobile-card .quality-status-success{background:#15372b;color:#a6ebc4;border-color:#377b55}
+        html[data-nsq-theme="dark"] .quality-mobile-card :is(.quality-status-neutral,.quality-status-dark){background:#28374b;color:#e0e9f5;border-color:#52657c}
+    }
+    @@media (max-width: 600px) {
+        .quality-index-page .quality-mobile-list {grid-template-columns:minmax(0,1fr);gap:14px;padding:9px;}
+    }
+    @@media (max-width: 350px) {
+        .quality-mobile-card-head .quality-status{font-size:.6rem}
+        .quality-mobile-footer{flex-wrap:wrap}
+        .quality-mobile-open{flex:1 1 auto}
+    }
 </style>
 
 @* NSQ_HCC_MENU_CALIDAD_V1 *@
@@ -1397,6 +1459,63 @@
                 }
                 else
                 {
+                    @* Vista móvil independiente: el listado es breve y los datos
+                       secundarios se consultan bajo demanda. No duplicar acciones de negocio. *@
+                    <div class="quality-mobile-list" aria-label="Liberaciones e inspecciones">
+                        @foreach (var item in Model.Inspecciones)
+                        {
+                            var fechaAviso = item.FechaNotificacionCalidad ?? item.FechaCreacion;
+                            <article class="quality-mobile-card @EstadoClase(item.Estado)">
+                                <header class="quality-mobile-card-head">
+                                    <div class="quality-mobile-id">
+                                        <span class="quality-mobile-kicker">ORDEN DE FABRICACIÓN</span>
+                                        <h3>@Mostrar(item.OrdenTrabajo)</h3>
+                                        <span class="quality-mobile-meta">
+                                            @(item.ProgramaProduccionID.HasValue ? $"Programa #{item.ProgramaProduccionID}" : "Registro anterior")
+                                        </span>
+                                    </div>
+                                    <span class="quality-status @EstadoClase(item.Estado)">
+                                        <i class="fa-solid @EstadoIcono(item.Estado)" aria-hidden="true"></i>
+                                        @EstadoTexto(item.Estado)
+                                    </span>
+                                </header>
+                                @if (item.ConfiguracionInvalidada)
+                                {
+                                    <span class="quality-invalidated" title="@item.MotivoInvalidacion"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> Configuración invalidada</span>
+                                }
+                                <div class="quality-mobile-part">
+                                    <strong>@Mostrar(item.NumeroParte)</strong>
+                                    @if (!string.IsNullOrWhiteSpace(item.DescripcionParte))
+                                    {
+                                        <span>@item.DescripcionParte</span>
+                                    }
+                                    <small>@Mostrar(item.ClienteNombre)</small>
+                                </div>
+                                <div class="quality-mobile-facts">
+                                    <div><span>Máquina</span><strong>@Mostrar(item.Maquina)</strong></div>
+                                    <div><span>Molde</span><strong>@Mostrar(item.Molde)</strong></div>
+                                    <div><span>Cantidad</span><strong>@item.CantidadTotal.ToString("N0")</strong></div>
+                                    <div><span>Pendiente</span><strong>@item.CantidadPendiente.ToString("N0")</strong></div>
+                                </div>
+                                <details class="quality-mobile-details">
+                                    <summary>Más información <i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
+                                    <dl>
+                                        <div><dt>Material</dt><dd>@Mostrar(item.Material)<small>@Mostrar(item.Proceso)</small></dd></div>
+                                        <div><dt>Operador</dt><dd>@Mostrar(item.OperadorPrincipalNombre)
+                                            @if (!string.IsNullOrWhiteSpace(item.OperadorAuxiliarNombre))
+                                            { <small>Auxiliar: @item.OperadorAuxiliarNombre</small> }
+                                        </dd></div>
+                                        <div><dt>Programación</dt><dd>@(item.FechaInicioProgramada?.ToString("dd/MM/yyyy HH:mm") ?? "—")<small>Fin: @(item.FechaFinProgramada?.ToString("dd/MM/yyyy HH:mm") ?? "—")</small></dd></div>
+                                        <div><dt>Notificación</dt><dd>@fechaAviso.ToString("dd/MM/yyyy HH:mm")</dd></div>
+                                    </dl>
+                                </details>
+                                <footer class="quality-mobile-footer">
+                                    <time datetime="@fechaAviso.ToString("s")">@fechaAviso.ToString("dd/MM HH:mm")</time>
+                                    <a asp-controller="Calidad" asp-action="Detalle" asp-route-id="@item.InspeccionID" class="quality-mobile-open" aria-label="Ver detalle de @Mostrar(item.OrdenTrabajo)"><i class="fa-regular fa-eye" aria-hidden="true"></i> Ver detalle <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a>
+                                </footer>
+                            </article>
+                        }
+                    </div>
                     <div class="quality-table-wrap">
                         <table class="quality-table">
                             <thead>
