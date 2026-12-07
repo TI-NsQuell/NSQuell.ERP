@@ -157,6 +157,25 @@ namespace ERP.NSQuell.Controllers
             return LocalRedirect(aviso.UrlDestino);
         }
 
+        // Enlace de correo: conserva sección/fragmento después de autenticar.
+        [HttpGet("AbrirCorreo")]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> AbrirCorreo(string? destino, CancellationToken cancellationToken)
+        {
+            if (!ERP.NSQuell.Servicios.CorreoDestinoOperativo.Permitido(destino) || !Url.IsLocalUrl(destino))
+                return BadRequest("El destino del correo no es válido.");
+            var (uid, _) = GetIds();
+            if (uid is not int usuario) return Unauthorized();
+            if (!await _context.Usuarios.AsNoTracking().AnyAsync(u=>u.UsuarioID==usuario && u.Activo,cancellationToken))
+                return Forbid();
+            if (OperadorPuro() && !destino!.StartsWith("/ProduccionOperador/Captura/",StringComparison.OrdinalIgnoreCase))
+                return Forbid();
+            if (HttpContext.Session.GetInt32("UsuarioID") is not > 0 &&
+                HttpContext.Session.GetInt32("UsuarioId") is not > 0)
+                return RedirectToAction("Login","Login",new {returnUrl=ERP.NSQuell.Servicios.CorreoDestinoOperativo.Envolver(destino!)});
+            return LocalRedirect(destino!);
+        }
+
         [HttpGet("Listar")]
         [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> Listar(int pagina = 1, int tamanio = 12,

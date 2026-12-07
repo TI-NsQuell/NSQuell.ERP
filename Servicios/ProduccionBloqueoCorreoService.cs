@@ -299,13 +299,13 @@ FROM Base;
             {
                 "PENDIENTE_PREARRANQUE" =>
                     ("BLOQUEO_CALIDAD_PREARRANQUE",
-                     $"Calidad pendiente · {orden}",
-                     $"Producción está esperando la autorización del checklist de prearranque. Parte: {parte}. Máquina: {maquina}."),
+                     $"Autorizar prearranque · {orden}",
+                     $"Producción espera la autorización del checklist de prearranque. Revisa el checklist y autoriza o devuelve la preparación según el resultado.\nOF: {orden}\nParte: {parte}\nMáquina: {maquina}"),
 
                 "PENDIENTE_PRIMERAS_PIEZAS" =>
                     ("BLOQUEO_CALIDAD_PRIMERAS_PIEZAS",
                      $"Liberación de primeras piezas pendiente · {orden}",
-                     $"Producción no puede iniciar la serie hasta que Calidad concluya la validación y liberación de primeras piezas. Parte: {parte}. Máquina: {maquina}."),
+                     $"Producción presentó primeras piezas y espera la decisión de Calidad antes de iniciar la serie. Valida las piezas y registra la liberación o los ajustes necesarios.\nOF: {orden}\nParte: {parte}\nMáquina: {maquina}"),
 
                 "DEVUELTO_PREARRANQUE" =>
                     ("BLOQUEO_PRODUCCION_PREARRANQUE_DEVUELTO",

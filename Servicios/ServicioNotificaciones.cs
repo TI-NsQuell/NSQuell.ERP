@@ -88,6 +88,31 @@ namespace ERP.NSQuell.Servicios
             }
         }
 
+        // Logo integrado en el MIME (CID), no una descarga remota de Outlook.
+        // Se reutiliza el recurso PNG ya embebido en ERP.NSQuell.csproj.
+        private MimeEntity CrearCuerpoCorreo(string html)
+        {
+            var body = new BodyBuilder { HtmlBody = html };
+            const string cid = "nsq-erp-logo@nsquell.com.mx";
+            if (html.Contains("cid:"+cid,StringComparison.Ordinal))
+            {
+                using var stream = typeof(ServicioNotificaciones).Assembly.GetManifestResourceStream("NSQ.AutoAuditoria.Logo.png");
+                if (stream != null)
+                {
+                    using var buffer = new MemoryStream();
+                    stream.CopyTo(buffer);
+                    var recurso = body.LinkedResources.Add("logo-quell.png",buffer.ToArray(),new MimeKit.ContentType("image","png"));
+                    recurso.ContentId = cid;
+                }
+                else
+                {
+                    _logger.LogWarning("Correo ERP: logo no disponible; se conserva la identidad de texto.");
+                    body.HtmlBody = html.Replace("cid:"+cid,"",StringComparison.Ordinal);
+                }
+            }
+            return body.ToMessageBody();
+        }
+
         private async Task EnviarCorreoAsync(string para, string asunto, string html)
         {
             await EnviarCorreoConResultadoAsync(para,asunto,html);
@@ -127,7 +152,7 @@ namespace ERP.NSQuell.Servicios
                 msg.From.Add(new MailboxAddress(_correoOpt.NombreRemitente??"",_correoOpt.Remitente));
                 msg.To.Add(MailboxAddress.Parse(para));
                 msg.Subject=asunto;
-                msg.Body=new BodyBuilder{HtmlBody=html}.ToMessageBody();
+                msg.Body=CrearCuerpoCorreo(html);
                 using var smtp=new SmtpClient{Timeout=20000};
                 using var plazo=new CancellationTokenSource(TimeSpan.FromSeconds(25));
                 var seguridad=ToSecureOption(_correoOpt.Security);
@@ -224,7 +249,7 @@ namespace ERP.NSQuell.Servicios
                     msg.Bcc.Add(MailboxAddress.Parse(c));
 
                 msg.Subject = asunto;
-                msg.Body = new BodyBuilder { HtmlBody = html }.ToMessageBody();
+                msg.Body = CrearCuerpoCorreo(html);
 
                 using var smtp = new SmtpClient
                 {
@@ -413,7 +438,7 @@ namespace ERP.NSQuell.Servicios
                     msg.Bcc.Add(MailboxAddress.Parse(correo));
 
                 msg.Subject = asunto;
-                msg.Body = new BodyBuilder { HtmlBody = html }.ToMessageBody();
+                msg.Body = CrearCuerpoCorreo(html);
 
                 using var smtp = new SmtpClient
                 {

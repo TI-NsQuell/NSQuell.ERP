@@ -1061,8 +1061,9 @@ ORDER BY
                 ? DateTime.Now
                 : fechaEvento;
 
+        if (ahora <= DateTime.Now.AddDays(-7)) return;
         var expira =
-            ahora.AddDays(30);
+            ahora.AddDays(7);
 
         await using var cn =
             new SqlConnection(_connectionString);

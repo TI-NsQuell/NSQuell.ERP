@@ -120,7 +120,9 @@ public sealed class NotificacionEventoService
         }
 
         var ahora = DateTime.Now;
-        var expira = ahora.AddDays(30);
+        var fechaEvento = evento.FechaEvento == default ? ahora : evento.FechaEvento;
+        if (fechaEvento <= ahora.AddDays(-7)) return 0;
+        var expira = fechaEvento.AddDays(7);
         var insertadas = 0;
 
         await using var cn = new SqlConnection(_connectionString);

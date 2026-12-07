@@ -646,7 +646,8 @@ WHERE u.UsuarioID=@UsuarioID
               rutaOperador.StartsWithSegments("/Notificaciones/Listar") ||
               rutaOperador.StartsWithSegments("/Notificaciones/Escritorio") ||
               rutaOperador.StartsWithSegments("/Notificaciones/PushConfig") ||
-              rutaOperador.StartsWithSegments("/Notificaciones/Abrir")
+              rutaOperador.StartsWithSegments("/Notificaciones/Abrir") ||
+              rutaOperador.StartsWithSegments("/Notificaciones/AbrirCorreo")
             : HttpMethods.IsPost(metodoOperador) && (
               rutaOperador.StartsWithSegments("/Notificaciones/MarcarLeida") ||
               rutaOperador.StartsWithSegments("/Notificaciones/MarcarTodasLeidas") ||

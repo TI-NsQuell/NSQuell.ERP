@@ -295,6 +295,8 @@ SELECT @@ROWCOUNT;";
     // redirecciones externas ni rutas arbitrarias tras iniciar sesión.
     private string? DestinoAvisoLocal(string? ruta)
     {
+        var correo = CorreoDestinoOperativo.NormalizarRetorno(ruta);
+        if (correo != null && Url.IsLocalUrl(correo)) return correo;
         const string prefijo = "/Notificaciones/Abrir?id=";
         if (string.IsNullOrEmpty(ruta) || !Url.IsLocalUrl(ruta) ||
             !ruta.StartsWith(prefijo, StringComparison.OrdinalIgnoreCase) ||

@@ -72,9 +72,10 @@ public sealed class NotificacionCorreoErpService
         var entorno=modo==ModoCorreoErp.Test?"TEST":"PRODUCCION";
         var prefijoEntorno = entorno == "TEST" ? "[TEST]" : string.Empty;
 
+        var asuntoTitulo = (titulo ?? string.Empty).Replace('\r',' ').Replace('\n',' ').Trim();
         var asunto = urgente
-            ? $"{prefijoEntorno}[URGENTE][NS QUELL] {titulo}"
-            : $"{prefijoEntorno}[NS QUELL] {titulo}";
+            ? $"{prefijoEntorno}[Acción requerida][NS QUELL] {asuntoTitulo}"
+            : $"{prefijoEntorno}[NS QUELL] {asuntoTitulo}";
 
         var urlAbsoluta = ConstruirUrlAbsoluta(urlDestino,modo);
         var boton = string.IsNullOrWhiteSpace(textoBoton)
@@ -174,10 +175,14 @@ ORDER BY u.UsuarioID;
                !absoluta.Host.Equals("erpnsqt.nsgroup.com.mx",StringComparison.OrdinalIgnoreCase) &&
                !absoluta.Host.Equals("erp.quell.nsgroup.com.mx",StringComparison.OrdinalIgnoreCase))
                 return null;
-            return baseUrl+absoluta.PathAndQuery+absoluta.Fragment;
+            destino=absoluta.PathAndQuery+absoluta.Fragment;
         }
-        return destino.StartsWith('/') && !destino.StartsWith("//",StringComparison.Ordinal) &&
-               !destino.Contains('\\') ? baseUrl+destino : null;
+        if(!destino.StartsWith('/') || destino.StartsWith("//",StringComparison.Ordinal) ||
+           destino.Contains('\\') || destino.Any(char.IsControl)) return null;
+        // Los destinos conocidos conservan parámetros y anclas incluso
+        // cuando el usuario debe autenticarse. Los demás conservan su URL local.
+        return baseUrl+(CorreoDestinoOperativo.Permitido(destino)
+            ? CorreoDestinoOperativo.Envolver(destino) : destino);
     }
 
     private static string ResolverTextoBoton(string? codigoEvento)
@@ -195,174 +200,95 @@ ORDER BY u.UsuarioID;
         return "Abrir en ERP";
     }
 
-    private static string ConstruirHtml(
-        string titulo,
-        string mensaje,
-        string? departamento,
-        string? codigoEvento,
-        string? urlAbsoluta,
-        string textoBoton,
-        bool urgente,
-        string entorno)
+    private static string NombreEvento(string? codigoEvento, string titulo)
     {
-        var tituloHtml = WebUtility.HtmlEncode(titulo ?? string.Empty);
-        var mensajeHtml = WebUtility.HtmlEncode(mensaje ?? string.Empty)
-            .Replace("\r\n", "<br>")
-            .Replace("\n", "<br>");
+        return (codigoEvento ?? "").Trim().ToUpperInvariant() switch
+        {
+            "BLOQUEO_CALIDAD_PREARRANQUE" => "Validación del checklist de prearranque",
+            "BLOQUEO_CALIDAD_PRIMERAS_PIEZAS" => "Liberación de primeras piezas",
+            "BLOQUEO_CALIDAD_RELIBERACION" => "Reliberación de producción",
+            "BLOQUEO_PRODUCCION_PREARRANQUE_DEVUELTO" => "Corrección de prearranque",
+            "BLOQUEO_PRODUCCION_AJUSTES" => "Ajustes solicitados por Calidad",
+            "BLOQUEO_PRODUCCION_RELIBERACION" => "Preparación de nuevas primeras piezas",
+            "PROD_RECEPCION_MP" => "Recepción de materia prima",
+            "PROD_RECEPCION_PURGA" => "Recepción de purga",
+            "MP_STOCK_ALERTA_V2" => "Revisión de faltante de materia prima",
+            "PLANEACION_REPROGRAMACION" => "Cambio de programación",
+            "OF_CREADA" => "Nueva orden de fabricación",
+            _ => titulo ?? "Actividad del ERP"
+        };
+    }
 
-        var departamentoHtml =
-            WebUtility.HtmlEncode(
-                string.IsNullOrWhiteSpace(departamento)
-                    ? "No especificado"
-                    : departamento.Trim());
-
-        var codigoHtml =
-            WebUtility.HtmlEncode(
-                string.IsNullOrWhiteSpace(codigoEvento)
-                    ? "SIN_CODIGO"
-                    : codigoEvento.Trim());
-
-        var entornoHtml = WebUtility.HtmlEncode(entorno);
-        var fechaHtml = WebUtility.HtmlEncode(
-            DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
-
-        var botonHtml = WebUtility.HtmlEncode(textoBoton);
-        var urlHtml = WebUtility.HtmlEncode(urlAbsoluta ?? string.Empty);
-
-        var etiqueta = urgente
-            ? "<span style=\"display:inline-block;padding:6px 10px;border-radius:999px;background:#fee2e2;color:#991b1b;font-size:11px;font-weight:800;letter-spacing:.5px\">ATENCION REQUERIDA</span>"
-            : "<span style=\"display:inline-block;padding:6px 10px;border-radius:999px;background:#dbeafe;color:#1e40af;font-size:11px;font-weight:800;letter-spacing:.5px\">NOTIFICACION ERP</span>";
-
-        var alerta = urgente
-            ? """
-              <tr>
-                <td style="padding:0 28px 18px 28px">
-                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
-                         style="background:#fff7ed;border-left:4px solid #f97316;border-radius:8px">
-                    <tr>
-                      <td style="padding:13px 15px;color:#9a3412;font-size:14px;line-height:1.45;font-weight:700">
-                        La operacion requiere atencion del departamento responsable.
-                      </td>
-                    </tr>
-                  </table>
-                </td>
-              </tr>
-              """
-            : string.Empty;
-
-        var cta = string.IsNullOrWhiteSpace(urlAbsoluta)
-            ? """
-              <tr>
-                <td style="padding:4px 28px 22px 28px;color:#64748b;font-size:12px">
-                  Este evento no tiene un acceso directo seguro. Ingresa al ERP desde tu menu habitual.
-                </td>
-              </tr>
-              """
+    private static string ConstruirHtml(
+        string titulo, string mensaje, string? departamento, string? codigoEvento,
+        string? urlAbsoluta, string textoBoton, bool urgente, string entorno)
+    {
+        string H(string? valor)=>WebUtility.HtmlEncode(valor ?? "");
+        var tituloHtml=H(titulo);
+        var departamentoHtml=H(string.IsNullOrWhiteSpace(departamento)?"Destinatarios asignados":departamento.Trim());
+        var eventoHtml=H(NombreEvento(codigoEvento,titulo));
+        var entornoHtml=H(entorno=="PRODUCCION"?"Producción":entorno);
+        var fechaHtml=H(DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
+        var etiqueta=urgente?"ACCIÓN REQUERIDA":"AVISO OPERATIVO";
+        var mensajeHtml=H(mensaje).Replace("\r\n","<br>").Replace("\n","<br>");
+        var urlHtml=H(urlAbsoluta);
+        var botonHtml=H(textoBoton);
+        var llamada=string.IsNullOrWhiteSpace(urlAbsoluta)
+            ? "<p style=\"font-size:13px;color:#475569\">Consulta el registro desde el ERP. Este aviso no tiene un enlace directo disponible.</p>"
             : $"""
-              <tr>
-                <td style="padding:4px 28px 24px 28px">
-                  <a href="{urlHtml}"
-                     style="display:inline-block;background:#f47b20;color:#ffffff;text-decoration:none;font-size:14px;font-weight:800;padding:12px 18px;border-radius:8px">
-                    {botonHtml}
-                  </a>
-                </td>
-              </tr>
-              """;
+<table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 10px">
+<tr><td bgcolor="#0b5096" style="background:#0b5096;border:1px solid #08447f;border-radius:8px;mso-padding-alt:13px 22px;">
+<a href="{urlHtml}" style="display:inline-block;padding:13px 22px;font:700 15px Arial,sans-serif;line-height:20px;color:#ffffff!important;text-decoration:none;mso-padding-alt:0">{botonHtml} &#8594;</a>
+</td></tr></table>
+<p style="font-size:12px;line-height:1.5;color:#64748b;margin:8px 0 0">El enlace abre el registro correspondiente. Si tu sesión expiró, inicia sesión para continuar. No ejecuta ninguna autorización automáticamente.</p>
+""";
 
         return $"""
 <!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="color-scheme" content="light">
-  <meta name="supported-color-schemes" content="light">
-</head>
-<body style="margin:0;padding:0;background:#eef2f7;font-family:Segoe UI,Arial,sans-serif;color:#172033">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
-         style="width:100%;background:#eef2f7;margin:0;padding:0">
-    <tr>
-      <td align="center" style="padding:28px 12px">
-        <table role="presentation" width="680" cellspacing="0" cellpadding="0" border="0"
-               style="width:100%;max-width:680px;background:#ffffff;border:1px solid #dbe2ea;border-radius:14px;overflow:hidden">
-
-          <tr>
-            <td style="background:#0b2341;padding:20px 28px;border-bottom:4px solid #f47b20">
-              <div style="font-size:12px;font-weight:800;letter-spacing:1px;color:#fdba74">
-                NS QUELL ERP
-              </div>
-              <div style="margin-top:10px">{etiqueta}</div>
-              <div style="margin-top:10px;font-size:22px;line-height:1.25;font-weight:800;color:#ffffff">
-                {tituloHtml}
-              </div>
-            </td>
-          </tr>
-
-          <tr>
-            <td style="padding:24px 28px 18px 28px">
-              <div style="font-size:15px;line-height:1.65;color:#334155">
-                {mensajeHtml}
-              </div>
-            </td>
-          </tr>
-
-          {alerta}
-          {cta}
-
-          <tr>
-            <td style="padding:0 28px 24px 28px">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
-                     style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px">
-                <tr>
-                  <td style="padding:15px 16px">
-                    <div style="font-size:13px;font-weight:800;color:#0f172a;margin-bottom:10px">
-                      Detalles
-                    </div>
-
-                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
-                           style="font-size:12px;color:#64748b">
-                      <tr>
-                        <td style="padding:3px 0;width:180px;font-weight:700;color:#475569">
-                          Departamento responsable
-                        </td>
-                        <td style="padding:3px 0">{departamentoHtml}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:3px 0;font-weight:700;color:#475569">
-                          Evento
-                        </td>
-                        <td style="padding:3px 0">{codigoHtml}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:3px 0;font-weight:700;color:#475569">
-                          Entorno
-                        </td>
-                        <td style="padding:3px 0">{entornoHtml}</td>
-                      </tr>
-                      <tr>
-                        <td style="padding:3px 0;font-weight:700;color:#475569">
-                          Fecha
-                        </td>
-                        <td style="padding:3px 0">{fechaHtml}</td>
-                      </tr>
-                    </table>
-                  </td>
-                </tr>
-              </table>
-            </td>
-          </tr>
-
-          <tr>
-            <td style="padding:14px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;color:#94a3b8;font-size:11px">
-              Notificacion automatica de NS Quell ERP. No es necesario responder a este correo.
-            </td>
-          </tr>
-
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
+<style>
+:root { color-scheme:light dark;supported-color-schemes:light dark; }
+@media (prefers-color-scheme:dark) {
+  .mail-bg {background-color:#111827!important;}
+  .mail-card {background-color:#182537!important;color:#e6edf7!important;}
+  .mail-text {color:#e6edf7!important;}
+  .mail-muted {color:#b9c8da!important;}
+  .mail-meta {background-color:#233247!important;border-color:#40536c!important;}
+}
+</style></head>
+<body class="mail-bg" bgcolor="#eef2f7" style="margin:0;padding:0;background:#eef2f7;font-family:Segoe UI,Arial,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="mail-bg" bgcolor="#eef2f7"><tr><td align="center" style="padding:20px 10px;">
+<!--[if mso]><table role="presentation" width="640" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" class="mail-card" style="max-width:640px;width:100%;background:#ffffff;border:1px solid #d6e0eb;">
+<tr><td bgcolor="#0b2341" style="padding:19px 22px;background:#0b2341;border-bottom:4px solid #f47b20;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td bgcolor="#ffffff" style="background:#ffffff;padding:6px;border-radius:6px;"><img src="cid:nsq-erp-logo@nsquell.com.mx" width="68" alt="NS Quell" style="display:block;width:68px;max-width:68px;height:auto;border:0;"></td>
+<td style="padding-left:14px;color:#ffffff;font-size:16px;font-weight:700;">NS QUELL ERP<br><span style="font-size:11px;color:#ffce9d;font-weight:700;letter-spacing:.5px;">{{etiqueta}}</span></td>
+</tr></table>
+</td></tr>
+<tr><td style="padding:24px 22px 13px;">
+<div class="mail-muted" style="color:#64748b;font-size:12px;font-weight:700;margin-bottom:8px;">{{departamentoHtml}} · {{eventoHtml}}</div>
+<h1 class="mail-text" style="font-size:23px;line-height:1.3;margin:0;color:#13243d;font-weight:800;word-wrap:break-word;">{{tituloHtml}}</h1>
+</td></tr>
+<tr><td class="mail-text" style="padding:0 22px 20px;color:#334155;font-size:15px;line-height:1.65;word-wrap:break-word;">
+<div style="font-weight:800;margin-bottom:7px;">¿Qué se requiere?</div>
+{{mensajeHtml}}
+</td></tr>
+<tr><td style="padding:0 22px 20px;">{{llamada}}</td></tr>
+<tr><td style="padding:0 22px 22px;">
+<table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" bgcolor="#f4f7fb" class="mail-meta" style="background:#f4f7fb;border:1px solid #dce5ef;">
+<tr><td style="padding:14px 16px;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" class="mail-text" style="font-size:13px;line-height:1.5;color:#334155;">
+<tr><td style="padding:4px 8px 4px 0;font-weight:700;width:38%;">Responsable</td><td style="padding:4px 0;">{{departamentoHtml}}</td></tr>
+<tr><td style="padding:4px 8px 4px 0;font-weight:700;">Actividad</td><td style="padding:4px 0;">{{eventoHtml}}</td></tr>
+<tr><td style="padding:4px 8px 4px 0;font-weight:700;">Entorno</td><td style="padding:4px 0;">{{entornoHtml}}</td></tr>
+<tr><td style="padding:4px 8px 4px 0;font-weight:700;">Fecha del aviso</td><td style="padding:4px 0;">{{fechaHtml}}</td></tr>
+</table></td></tr></table>
+</td></tr>
+<tr><td class="mail-muted" style="border-top:1px solid #dce5ef;padding:14px 22px;color:#64748b;font-size:11px;line-height:1.6;">Mensaje automático de NS Quell ERP. Atiende el pendiente en el sistema; no es necesario responder este correo.</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr></table></body></html>
 """;
     }
 }
